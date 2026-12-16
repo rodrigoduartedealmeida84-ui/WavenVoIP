@@ -26,7 +26,8 @@ function api {
         [string]$path,
         $body      = $null,
         [switch]$noAuth,
-        [switch]$badToken
+        [switch]$badToken,
+        [switch]$admin
     )
     $p = @{
         Uri         = "$BASE$path"
@@ -37,6 +38,8 @@ function api {
     if (-not $noAuth) {
         $tok = if ($badToken) { "TOKEN_ERRADO_XPTO" } else { $TOKEN }
         $p["Headers"] = @{ Authorization = "Bearer $tok" }
+        # v2.6.4 — favoritos globais/ramal 100 exigem a chave de administrador
+        if ($admin) { $p["Headers"]["X-Waven-Admin-Key"] = "CHAVE_ADMIN_LOCAL_TESTE" }
     }
     if ($body) { $p["Body"] = ($body | ConvertTo-Json -Compress) }
     try {
@@ -156,7 +159,7 @@ if ($r.ok -and $r.r.nome -eq "Joao Editado") { ok "T08 PUT /api/contacts/{id} --
 else { fail "T08 PUT editar" "ok=$($r.ok) nome=$($r.r.nome) status=$($r.status)" }
 
 # T09 -- POST favorito tipo usuario (ramal 100)
-$r = api POST "/api/contacts/$cid/favorite" @{ ramal="100"; tipoFavorito="usuario"; criadoPor="100" }
+$r = api POST "/api/contacts/$cid/favorite" @{ ramal="100"; tipoFavorito="usuario"; criadoPor="100" } -admin
 if ($r.ok) { ok "T09 POST .../favorite tipo=usuario ramal=100" }
 else { fail "T09 Favorito usuario" "ok=$($r.ok) status=$($r.status) err=$($r.err)" }
 
@@ -173,12 +176,12 @@ if ($r.ok -and $c -and -not $c.isFavorito) { ok "T11 GET ramal=200 -> isFavorito
 else { fail "T11 Isolamento ramal" "isFavorito=$($c.isFavorito)" }
 
 # T12 -- DELETE favorito usuario
-$r = api DELETE "/api/contacts/$cid/favorite" @{ ramal="100"; tipoFavorito="usuario" }
+$r = api DELETE "/api/contacts/$cid/favorite" @{ ramal="100"; tipoFavorito="usuario" } -admin
 if ($r.ok) { ok "T12 DELETE .../favorite usuario" }
 else { fail "T12 Remove favorito" "ok=$($r.ok) status=$($r.status) err=$($r.err)" }
 
 # T13 -- POST favorito tipo global (simula migracao dos 7 favoritos atuais)
-$r = api POST "/api/contacts/$cid/favorite" @{ tipoFavorito="global"; criadoPor="system" }
+$r = api POST "/api/contacts/$cid/favorite" @{ tipoFavorito="global"; criadoPor="system" } -admin
 if ($r.ok) { ok "T13 POST .../favorite tipo=global (simula migracao system)" }
 else { fail "T13 Favorito global" "ok=$($r.ok) status=$($r.status) err=$($r.err)" }
 
@@ -205,7 +208,7 @@ if ($r.ok -and $count -eq 0) { ok "T16 /sync since=futuro -> contacts=[] (increm
 else { fail "T16 /sync incremental" "count=$count esperava 0" }
 
 # T17 -- DELETE /api/contacts/{id} soft delete
-$r = api DELETE "/api/contacts/$cid" @{ excluidoPor="100" }
+$r = api DELETE "/api/contacts/$cid" @{ excluidoPor="100" } -admin
 if ($r.ok) { ok "T17 DELETE /api/contacts/{id} (soft delete)" }
 else { fail "T17 Soft delete" "ok=$($r.ok) status=$($r.status) err=$($r.err)" }
 

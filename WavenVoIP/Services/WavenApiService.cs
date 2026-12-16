@@ -34,6 +34,16 @@ namespace WavenVoIP.Services
         {
             var req = new HttpRequestMessage(method, url);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            // v2.6.4 — chave de administrador dos favoritos globais: só no ramal admin e só
+            // nas rotas de contatos/favoritos (nunca vai para CDR, AMI, diagnóstico etc.).
+            if (url.Contains("/api/contacts", StringComparison.OrdinalIgnoreCase) ||
+                url.Contains("/api/favorites", StringComparison.OrdinalIgnoreCase))
+            {
+                var cfgId = SipConfig.CarregarSalva();
+                var chave = cfgId?.WavenApiChaveAdmin;
+                if (!string.IsNullOrWhiteSpace(chave))
+                    req.Headers.TryAddWithoutValidation("X-Waven-Admin-Key", chave.Trim());
+            }
             if (body != null)
             {
                 var json = JsonSerializer.Serialize(body);
@@ -205,6 +215,76 @@ namespace WavenVoIP.Services
                 return resp.IsSuccessStatusCode;
             }
             catch { return false; }
+        }
+
+        // ── v2.6.4 — Favoritos globais (somente o administrador altera) ──────────
+        // Retornam o status HTTP (0 = sem conexão). 403 = API recusou: não é o administrador.
+
+        public static async Task<int> AlterarFavoritoGlobalAsync(string contactId, bool adicionar, string ramal)
+        {
+            var (url, token) = ObterConfig();
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token)) return 0;
+            var body = new { ramal = (string?)null, tipoFavorito = "global", criadoPor = ramal, atualizadoPor = ramal };
+            try
+            {
+                using var req = CriarRequest(adicionar ? HttpMethod.Post : HttpMethod.Delete,
+                    $"{url}/api/contacts/{contactId}/favorite", token, body);
+                using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+                return (int)resp.StatusCode;
+            }
+            catch { return 0; }
+        }
+
+        public static async Task<int> ReordenarFavoritosGlobaisAsync(List<string> contactIds, string ramal)
+        {
+            var (url, token) = ObterConfig();
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token)) return 0;
+            try
+            {
+                using var req = CriarRequest(HttpMethod.Put, $"{url}/api/favorites/global/order", token,
+                    new { contactIds, atualizadoPor = ramal });
+                using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+                return (int)resp.StatusCode;
+            }
+            catch { return 0; }
+        }
+
+        // Migração 2.6.4: favoritos do administrador -> globais, na ordem dada. (status, ignorados)
+        public static async Task<(int status, List<string> ignorados)> PromoverFavoritosGlobaisAsync(List<string> contactIds, string ramal)
+        {
+            var (url, token) = ObterConfig();
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token)) return (0, new());
+            try
+            {
+                using var req = CriarRequest(HttpMethod.Post, $"{url}/api/favorites/global/promote", token,
+                    new { contactIds, atualizadoPor = ramal });
+                using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+                var ign = new List<string>();
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    if (doc.RootElement.TryGetProperty("ignorados", out var arr))
+                        foreach (var x in arr.EnumerateArray()) ign.Add(x.GetString() ?? "");
+                }
+                return ((int)resp.StatusCode, ign);
+            }
+            catch { return (0, new()); }
+        }
+
+        // Consulta barata (só um número). null = sem conexão ou API anterior à 2.6.4.
+        public static async Task<WavenApiFavoritosVersao?> ObterVersaoFavoritosGlobaisAsync()
+        {
+            var (url, token) = ObterConfig();
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(token)) return null;
+            try
+            {
+                using var req = CriarRequest(HttpMethod.Get, $"{url}/api/favorites/global/version", token);
+                using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                return JsonSerializer.Deserialize<WavenApiFavoritosVersao>(json, _jsonOpts);
+            }
+            catch { return null; }
         }
 
         // ── Fase 2: CDR ──────────────────────────────────────────────────────────

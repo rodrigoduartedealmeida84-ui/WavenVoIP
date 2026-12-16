@@ -53,6 +53,13 @@ namespace WavenVoIP
         private static SipConfig? _cacheInstancia;
         private static bool _cacheCarregado;
 
+        // Só para testes automatizados (WavenVoIP.FavTests): usa esta configuração em memória,
+        // sem ler nem gravar o sipconfig.json real do computador.
+        public static void DefinirParaTestes(SipConfig cfg)
+        {
+            lock (_cacheLock) { _cacheInstancia = cfg; _cacheCarregado = true; }
+        }
+
         // Chamado no fim de um Salvar() bem-sucedido — garante que a PRÓXIMA CarregarSalva()
         // sempre releia do disco em vez de devolver um valor antigo em memória.
         private static void InvalidarCache()
@@ -469,6 +476,10 @@ namespace WavenVoIP
         public bool   UsarWavenApi   { get; set; } = false;
         public string WavenApiUrl    { get; set; } = "https://api.almeidagas.com";
         public string WavenApiToken  { get; set; } = string.Empty;
+        // v2.6.4 — chave de administrador dos favoritos globais. Preenchida SÓ no ramal
+        // administrador (100); a API confere o hash dela antes de aceitar qualquer alteração
+        // nos favoritos globais. Vazia nos demais ramais.
+        public string WavenApiChaveAdmin { get; set; } = string.Empty;
 
         // ── Diagnóstico remoto v2.4.2 (ver DiagnosticTelemetryService) ─────────
         // Reaproveita WavenApiUrl/WavenApiToken acima — mesmo mecanismo de autenticação,

@@ -283,6 +283,13 @@ namespace WavenVoIP.Views
         {
             if (sender is not FrameworkElement fe || fe.Tag is not Contato contato) return;
 
+            // v2.6.4 — favorito global: só o administrador exclui (a API também recusa).
+            if (FavoritesStorageService.BloqueadoPorSerGlobal(contato))
+            {
+                MessageBox.Show(FavoritesStorageService.MsgSomenteAdmin, "Waven VoIP", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var cfg       = SipConfig.CarregarSalva();
             var usandoApi = cfg?.UsarWavenApi == true && !string.IsNullOrWhiteSpace(cfg.WavenApiToken);
 

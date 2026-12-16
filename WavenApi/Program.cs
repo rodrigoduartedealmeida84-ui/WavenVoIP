@@ -47,6 +47,10 @@ try
         var db = scope.ServiceProvider.GetRequiredService<WavenDbContext>();
         db.Database.EnsureCreated();
 
+        // v2.6.4 — Favoritos.Ordem (backup automático do banco antes de alterar).
+        FavoritosGlobais.MigrarBanco(db, dbPath,
+            scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("WavenApi.Favoritos"));
+
         // v2.4.2 — EnsureCreated() só cria o schema inteiro quando o arquivo do banco
         // NÃO existe; em produção o waven.db já existe (Contacts/Favoritos/CompanyConfig),
         // então as tabelas novas (Diagnostic*) nunca seriam criadas sozinhas — a primeira

@@ -998,7 +998,7 @@ namespace WavenVoIP.Views
                             (c.Observacao ?? string.Empty).Contains(busca, StringComparison.OrdinalIgnoreCase)).ToList();
 
                     var favNums = new HashSet<string>(
-                        Services.FavoritesStorageService.Carregar()
+                        Services.FavoritesStorageService.CarregarParaExibir()
                             .Select(f => Services.PhoneNumberNormalizer.NormalizeBrazilPhone(
                                 new string((f.Numero ?? "").Where(char.IsDigit).ToArray()))),
                         StringComparer.OrdinalIgnoreCase);
@@ -1272,6 +1272,13 @@ namespace WavenVoIP.Views
         {
             if (sender is not FrameworkElement fe || fe.Tag is not Contato contato) return;
 
+            // v2.6.4 — favorito global: só o administrador exclui (a API também recusa).
+            if (Services.FavoritesStorageService.BloqueadoPorSerGlobal(contato))
+            {
+                MessageBox.Show(Services.FavoritesStorageService.MsgSomenteAdmin, "Waven VoIP", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var cfg = SipConfig.CarregarSalva();
             var ehCompartilhado = cfg?.UsarWavenApi == true &&
                                   !contato.EhRamalIssabel && !contato.FonteGoogle;
@@ -1374,7 +1381,8 @@ namespace WavenVoIP.Views
                     // (cobre edição local e migra favoritos antigos sem ContactId).
                     var contatos = ContatoStorageService.Carregar();
                     Services.FavoritesStorageService.AtualizarNomesPorContatos(contatos);
-                    return Services.FavoritesStorageService.Carregar();
+                    // v2.6.4 — globais (ordem do administrador) + pessoais, sem repetir
+                    return Services.FavoritesStorageService.CarregarParaExibir();
                 });
                 Dispatcher.Invoke(() =>
                 {
@@ -1433,6 +1441,19 @@ namespace WavenVoIP.Views
                 var numero = (sender as FrameworkElement)?.Tag?.ToString();
                 if (string.IsNullOrWhiteSpace(numero)) return;
                 var item = _favoritos.FirstOrDefault(f => f.Numero == numero);
+                if (item != null && item.Global)
+                {
+                    // v2.6.4 — global: só o administrador remove, e direto na API (vale para todos)
+                    if (!Services.FavoritesStorageService.SouAdministrador())
+                    {
+                        MessageBox.Show(Services.FavoritesStorageService.MsgSomenteAdmin, "Waven VoIP", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    if (MessageBox.Show($"Remover \"{item.Nome}\" dos favoritos de TODOS os ramais?", "Favorito global",
+                            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    AlterarFavoritoGlobal(item.ContactId, adicionar: false, item.Nome);
+                    return;
+                }
                 if (item != null)
                 {
                     _favoritos.Remove(item);
@@ -1453,6 +1474,41 @@ namespace WavenVoIP.Views
                 var contato = (sender as FrameworkElement)?.Tag as Models.Contato;
                 if (contato == null) return;
 
+                // v2.6.4 — administrador: favoritar/desfavoritar vale para TODOS (favorito global).
+                if (Services.FavoritesStorageService.SouAdministrador() && !contato.EhRamalIssabel)
+                {
+                    var ehGlobal = Services.FavoritesStorageService.EhGlobal(contato.Numero, contato.WavenApiId);
+                    var ehPessoal = Services.FavoritesStorageService.EhFavorito(contato.Numero);
+                    if (ehPessoal && !ehGlobal)
+                    {
+                        // favorito pessoal antigo do administrador: continua sendo só dele
+                        Services.FavoritesStorageService.Remover(contato.Numero, contato.WavenApiId);
+                        EnviarFavoritoApiAsync(contato.WavenApiId, contato.Numero, adicionar: false);
+                        AtualizarContatosShell();
+                        _ = CarregarFavoritosAsync();
+                        return;
+                    }
+                    if (string.IsNullOrWhiteSpace(contato.WavenApiId))
+                    {
+                        MessageBox.Show("Este contato ainda não está na Waven API. Aguarde a sincronização e tente de novo.",
+                            "Favorito global", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    if (ehGlobal && MessageBox.Show($"Remover \"{contato.Nome}\" dos favoritos de TODOS os ramais?", "Favorito global",
+                            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    AlterarFavoritoGlobal(contato.WavenApiId, adicionar: !ehGlobal, contato.Nome);
+                    return;
+                }
+
+                // Demais ramais: global não é removido por aqui (só o administrador).
+                if (contato.EhFavorito && !Services.FavoritesStorageService.EhFavorito(contato.Numero) &&
+                    Services.FavoritesStorageService.EhGlobal(contato.Numero, contato.WavenApiId))
+                {
+                    MessageBox.Show("Este é um favorito global da empresa (definido pelo ramal administrador).",
+                        "Waven VoIP", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
                 if (contato.EhFavorito)
                 {
                     Services.FavoritesStorageService.Remover(contato.Numero, contato.WavenApiId);
@@ -1472,6 +1528,61 @@ namespace WavenVoIP.Views
 
                 AtualizarContatosShell();
                 _ = CarregarFavoritosAsync();
+            }
+            catch { }
+        }
+
+        // ── v2.6.4 — Favoritos globais (somente administrador) ──────────────────
+
+        private void AlterarFavoritoGlobal(string? contactId, bool adicionar, string nome)
+        {
+            if (string.IsNullOrWhiteSpace(contactId)) return;
+            var ramal = SipConfig.CarregarSalva()?.Ramal ?? string.Empty;
+            Task.Run(async () =>
+            {
+                var st = await Services.WavenApiService.AlterarFavoritoGlobalAsync(contactId, adicionar, ramal).ConfigureAwait(false);
+                Services.LogHelper.Info($"FAVORITO_GLOBAL_{(adicionar ? "ADD" : "REMOVE")} | id={contactId} status={st}");
+                await Dispatcher.InvokeAsync(() => ResultadoAlteracaoGlobal(st, adicionar ? $"\"{nome}\" adicionado" : $"\"{nome}\" removido"));
+            }).FireAndForget("AlterarFavoritoGlobal");
+        }
+
+        private void ResultadoAlteracaoGlobal(int status, string descricao)
+        {
+            Services.WavenApiSyncService.SolicitarSyncImediato();
+            if (status is >= 200 and < 300 || status == 404) return;
+            var msg = status switch
+            {
+                0   => "Sem conexão com a Waven API. Os favoritos globais só mudam com a API online — nada foi alterado.",
+                403 => "A Waven API recusou: este computador não tem a chave de administrador dos favoritos globais.",
+                409 => "A lista de favoritos globais mudou em outro lugar. Ela foi atualizada; confira e tente de novo.",
+                _   => $"A Waven API não aceitou a alteração (HTTP {status}). Nada foi alterado."
+            };
+            MessageBox.Show($"{descricao}: não concluído.\n\n{msg}", "Favorito global", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void BtnSubirFavorito_Click(object sender, RoutedEventArgs e) => MoverFavoritoGlobal(sender, -1);
+        private void BtnDescerFavorito_Click(object sender, RoutedEventArgs e) => MoverFavoritoGlobal(sender, +1);
+
+        private void MoverFavoritoGlobal(object sender, int delta)
+        {
+            try
+            {
+                if (!Services.FavoritesStorageService.SouAdministrador()) return;
+                var numero = (sender as FrameworkElement)?.Tag?.ToString();
+                var globais = Services.FavoritesStorageService.CarregarGlobais().ToList();
+                var idx = globais.FindIndex(g => g.Numero == numero);
+                var novo = idx + delta;
+                if (idx < 0 || novo < 0 || novo >= globais.Count) return;
+                (globais[idx], globais[novo]) = (globais[novo], globais[idx]);
+                var ids = globais.Select(g => g.ContactId ?? "").ToList();
+                if (ids.Any(string.IsNullOrWhiteSpace)) return;
+                var ramal = SipConfig.CarregarSalva()?.Ramal ?? string.Empty;
+                Task.Run(async () =>
+                {
+                    var st = await Services.WavenApiService.ReordenarFavoritosGlobaisAsync(ids, ramal).ConfigureAwait(false);
+                    Services.LogHelper.Info($"FAVORITO_GLOBAL_REORDER | status={st} count={ids.Count}");
+                    await Dispatcher.InvokeAsync(() => ResultadoAlteracaoGlobal(st, "Nova ordem"));
+                }).FireAndForget("MoverFavoritoGlobal");
             }
             catch { }
         }

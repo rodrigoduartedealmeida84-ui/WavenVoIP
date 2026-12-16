@@ -31,6 +31,28 @@ namespace WavenVoIP.Models
         [JsonPropertyName("serverTime")]      public DateTime              ServerTime      { get; set; }
         [JsonPropertyName("contacts")]        public List<WavenApiContact> Contacts        { get; set; } = new();
         [JsonPropertyName("favoritosAtuais")] public List<string>          FavoritosAtuais { get; set; } = new();
+
+        // v2.6.4 — null quando a API ainda é anterior à 2.6.4 (o app mantém o comportamento antigo).
+        [JsonPropertyName("favoritosGlobais")]  public List<WavenApiFavoritoGlobal>? FavoritosGlobais  { get; set; }
+        [JsonPropertyName("favoritosPessoais")] public List<string>?                 FavoritosPessoais { get; set; }
+        [JsonPropertyName("globaisVersao")]     public long                          GlobaisVersao     { get; set; }
+        [JsonPropertyName("adminRamal")]        public string?                       AdminRamal        { get; set; }
+        [JsonPropertyName("podeEditarGlobais")] public bool                          PodeEditarGlobais { get; set; }
+    }
+
+    public class WavenApiFavoritoGlobal
+    {
+        [JsonPropertyName("contactId")] public string ContactId { get; set; } = string.Empty;
+        [JsonPropertyName("ordem")]     public int    Ordem     { get; set; }
+        [JsonPropertyName("nome")]      public string Nome      { get; set; } = string.Empty;
+        [JsonPropertyName("numero")]    public string Numero    { get; set; } = string.Empty;
+    }
+
+    public class WavenApiFavoritosVersao
+    {
+        [JsonPropertyName("versao")]            public long    Versao            { get; set; }
+        [JsonPropertyName("adminRamal")]        public string? AdminRamal        { get; set; }
+        [JsonPropertyName("podeEditarGlobais")] public bool    PodeEditarGlobais { get; set; }
     }
 
     // ── Resposta do /health ───────────────────────────────────────────────────
@@ -47,6 +69,10 @@ namespace WavenVoIP.Models
     {
         [JsonPropertyName("lastSyncUtc")]         public DateTime? LastSyncUtc           { get; set; }
         [JsonPropertyName("migracaoConcluida")]   public bool      MigracaoConcluida     { get; set; }
+        // v2.6.4 — versão dos favoritos globais já aplicada e backup único do favorites.json
+        [JsonPropertyName("globaisVersao")]        public long     GlobaisVersao         { get; set; } = -1;
+        [JsonPropertyName("backupFavoritos264")]   public bool     BackupFavoritos264    { get; set; }
+        [JsonPropertyName("promocaoAdmin264")]     public bool     PromocaoAdmin264      { get; set; }
         [JsonPropertyName("seedGlobaisConcluido")] public bool     SeedGlobaisConcluido  { get; set; }
     }
 

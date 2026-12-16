@@ -30,5 +30,13 @@ namespace WavenVoIP.Models
         // como remoção legítima (feita em outro computador/sessão do mesmo ramal, ou
         // favorito global removido por outro usuário).
         public bool ConfirmadoPelaApi { get; set; }
+
+        // v2.6.4 — favorito GLOBAL (definido pelo ramal administrador, igual para todos).
+        // Globais ficam em favoritos-globais.json, nunca no favorites.json pessoal.
+        public bool Global { get; set; }
+
+        // Só para a tela (não salvos): o que este computador pode fazer com o item.
+        [System.Text.Json.Serialization.JsonIgnore] public bool PodeRemover   { get; set; } = true;
+        [System.Text.Json.Serialization.JsonIgnore] public bool PodeReordenar { get; set; }
     }
 }

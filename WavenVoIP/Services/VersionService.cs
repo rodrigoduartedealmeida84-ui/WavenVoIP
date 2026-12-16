@@ -4,15 +4,21 @@ namespace WavenVoIP.Services
 {
     public static class VersionService
     {
-        public const string Versao  = "2.6.3";
+        public const string Versao  = "2.6.4";
         public const string NomeApp = "WavenVoIP";
 
-        public static readonly DateTime DataBuild = new DateTime(2026, 11, 23);
+        public static readonly DateTime DataBuild = new DateTime(2026, 12, 16);
 
         public static string VersaoCompleta => $"{NomeApp} v{Versao}";
         public static string VersaoComData  => $"{NomeApp} v{Versao}  •  build {DataBuild:dd/MM/yyyy}";
 
         public static string Changelog =>
+            "v2.6.4 — Favoritos globais definidos pelo ramal 100 (16/12/2026)\n" +
+            "• [NEW] Favoritos globais: o ramal administrador (100) adiciona, remove e reorganiza; vale para todos os ramais em poucos segundos, sem reiniciar\n" +
+            "• [NEW] Selo \"Global\" na lista de favoritos; os demais ramais continuam com seus favoritos pessoais, que nao alteram os globais\n" +
+            "• [SEC] A Waven API confere a chave de administrador antes de aceitar alteracao nos globais (nao basta dizer que e o ramal 100)\n" +
+            "• Contatos, historico, telefonia e as correcoes da 2.6.3 continuam iguais\n" +
+            "\n" +
             "v2.6.3 — WhatsApp para o numero certo na tela da chamada (23/11/2026)\n" +
             "• [FIX] Botao WhatsApp da tela da chamada enviava o template para um numero errado quando o nome do contato tinha numeros (ex.: codigo do cliente \"4260 - ...\" grudava no telefone): agora usa o telefone da ligacao, separado do nome\n" +
             "• [NEW] Antes de enviar, o numero e conferido: 55 + DDD existente + celular (9 digitos) ou fixo (8 digitos); numero invalido nao e enviado e aparece em vermelho na janela do WhatsApp\n" +

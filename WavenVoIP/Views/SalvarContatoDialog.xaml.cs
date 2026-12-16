@@ -74,6 +74,13 @@ namespace WavenVoIP.Views
 
             var contatos = ContatoStorageService.Carregar();
 
+            // v2.6.4 — favorito global: só o administrador edita (a API também recusa).
+            if (_modoEdicao && FavoritesStorageService.BloqueadoPorSerGlobal(_contatoOriginal))
+            {
+                MessageBox.Show(FavoritesStorageService.MsgSomenteAdmin, "Editar contato", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             if (_modoEdicao && _contatoOriginal != null)
             {
                 var numOriginal = new string((_contatoOriginal.Numero ?? "").Where(char.IsDigit).ToArray());

@@ -9,7 +9,7 @@ namespace WavenVoIP.Services
 {
     public static class FavoritesStorageService
     {
-        private static readonly string _path = Path.Combine(
+        private static string _path = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WavenVoIP", "favorites.json");
 
@@ -22,6 +22,124 @@ namespace WavenVoIP.Services
         public static event Action? FavoritosAlterados;
 
         private static void InvalidarCache() { lock (_cacheLock) { _cache = null; } }
+
+        // ── v2.6.4 — favoritos globais ─────────────────────────────────────────
+        // Cópia local da lista global da Waven API (ordem do administrador). Arquivo separado:
+        // o favorites.json pessoal nunca é sobrescrito pela lista global. Serve também para
+        // abrir o app sem internet mostrando a última lista global recebida.
+        private static string _pathGlobais = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "WavenVoIP", "favoritos-globais.json");
+        private static List<FavoriteItem>? _cacheGlobais;
+
+        // Só para os testes automatizados (WavenVoIP.FavTests): grava numa pasta temporária,
+        // nunca nos favoritos reais do computador.
+        public static void UsarPastaParaTestes(string pasta)
+        {
+            lock (_cacheLock)
+            {
+                _path = Path.Combine(pasta, "favorites.json");
+                _pathGlobais = Path.Combine(pasta, "favoritos-globais.json");
+                _cache = null; _cacheGlobais = null;
+            }
+        }
+
+        // true quando ESTE computador provou ser o administrador (API confirmou a chave).
+        public static bool PodeEditarGlobais { get; set; }
+
+        public static List<FavoriteItem> CarregarGlobais()
+        {
+            lock (_cacheLock)
+            {
+                if (_cacheGlobais != null) return _cacheGlobais;
+                try
+                {
+                    _cacheGlobais = File.Exists(_pathGlobais)
+                        ? (JsonSerializer.Deserialize<List<FavoriteItem>>(File.ReadAllText(_pathGlobais)) ?? new())
+                        : new List<FavoriteItem>();
+                }
+                catch { _cacheGlobais = new List<FavoriteItem>(); }
+                foreach (var g in _cacheGlobais) g.Global = true;
+                _cacheGlobais = _cacheGlobais.OrderBy(g => g.Ordem).ToList();
+                return _cacheGlobais;
+            }
+        }
+
+        /// <summary>Grava a lista global recebida da API. Só grava (e avisa a tela) se mudou algo.</summary>
+        public static bool SalvarGlobais(List<FavoriteItem> globais)
+        {
+            var nova = globais.Select((g, i) => new FavoriteItem
+            {
+                Nome = g.Nome, Numero = g.Numero, ContactId = g.ContactId,
+                Ordem = i, Favorito = true, Global = true, ConfirmadoPelaApi = true
+            }).ToList();
+            var atual = CarregarGlobais();
+            static string Chave(List<FavoriteItem> l) =>
+                string.Join("|", l.Select(x => $"{x.ContactId}~{x.Nome}~{x.Numero}~{x.Ordem}"));
+            if (Chave(atual) == Chave(nova)) return false;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_pathGlobais)!);
+                var tmp = _pathGlobais + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(nova, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(tmp, _pathGlobais, overwrite: true);
+                lock (_cacheLock) { _cacheGlobais = nova; }
+                Log($"FAVORITO_GLOBAL_SAVE | count={nova.Count}");
+                try { FavoritosAlterados?.Invoke(); } catch { }
+                return true;
+            }
+            catch (Exception ex) { Log($"FAVORITO_GLOBAL_SAVE_ERROR | {ex.Message}"); return false; }
+        }
+
+        /// <summary>
+        /// Lista exibida: globais primeiro (ordem do administrador), depois os pessoais.
+        /// Pessoal igual a um global aparece uma vez só (como global) — o registro pessoal
+        /// continua guardado e volta a aparecer se o global for removido.
+        /// </summary>
+        public static List<FavoriteItem> CarregarParaExibir()
+        {
+            var globais = CarregarGlobais();
+            var admin = PodeEditarGlobais;
+            var res = new List<FavoriteItem>();
+            var nums = new HashSet<string>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var g in globais)
+            {
+                g.PodeRemover = admin; g.PodeReordenar = admin;
+                res.Add(g);
+                nums.Add(NumeroCanonico(g.Numero));
+                if (!string.IsNullOrWhiteSpace(g.ContactId)) ids.Add(g.ContactId);
+            }
+            foreach (var p in Carregar())
+            {
+                if ((!string.IsNullOrWhiteSpace(p.ContactId) && ids.Contains(p.ContactId)) ||
+                    nums.Contains(NumeroCanonico(p.Numero))) continue;
+                p.PodeRemover = true; p.PodeReordenar = false;
+                res.Add(p);
+            }
+            return res;
+        }
+
+        public const string MsgSomenteAdmin =
+            "Este contato é um favorito global da empresa.\n\nSó o ramal administrador pode alterá-lo ou excluí-lo.";
+
+        // Administrador = API confirmou a chave OU este computador tem a chave configurada
+        // (a API confere de verdade a cada alteração; aqui é só para não oferecer o que seria recusado).
+        public static bool SouAdministrador() =>
+            PodeEditarGlobais || !string.IsNullOrWhiteSpace(SipConfig.CarregarSalva()?.WavenApiChaveAdmin);
+
+        public static bool BloqueadoPorSerGlobal(Contato? c) =>
+            c != null && !SouAdministrador() && EhGlobal(c.Numero, c.WavenApiId);
+
+        public static bool EhGlobal(string? numero, string? contactId = null)
+        {
+            try
+            {
+                var n = NumeroCanonico(numero);
+                return CarregarGlobais().Any(g => EhMesmoFavorito(g, contactId, n));
+            }
+            catch { return false; }
+        }
 
         public static List<FavoriteItem> Carregar()
         {
@@ -186,6 +304,8 @@ namespace WavenVoIP.Services
             return n.Substring(0, 2) + new string('*', n.Length - 4) + n.Substring(n.Length - 2);
         }
 
+        // Favorito PESSOAL deste computador (favorites.json). Para "aparece como favorito"
+        // (pessoal ou global) use EhFavoritoExibido.
         public static bool EhFavorito(string numero)
         {
             try
@@ -195,6 +315,21 @@ namespace WavenVoIP.Services
                 return lista.Any(f => NumeroCanonico(f.Numero) == n);
             }
             catch { return false; }
+        }
+
+        public static bool EhFavoritoExibido(string numero) => EhFavorito(numero) || EhGlobal(numero);
+
+        // v2.6.4 — cópia de segurança única do favorites.json antes da 1ª reconciliação 2.6.4.
+        public static void BackupAntesDaMigracao264()
+        {
+            try
+            {
+                if (!File.Exists(_path)) return;
+                var destino = _path + $".bak-pre-2.6.4-{DateTime.Now:yyyyMMdd_HHmmss}";
+                File.Copy(_path, destino, overwrite: false);
+                Log($"FAVORITO_BACKUP_264 | arquivo={Path.GetFileName(destino)}");
+            }
+            catch (Exception ex) { Log($"FAVORITO_BACKUP_264_ERROR | {ex.Message}"); }
         }
 
         private static string SomenteDigitos(string? valor)

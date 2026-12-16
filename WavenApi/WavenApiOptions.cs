@@ -38,6 +38,17 @@ public class WavenApiOptions
     // Diagnostico remoto (telemetria) — ver WavenApi/Endpoints/DiagnosticsEndpoints.cs
     public DiagnosticsOptions Diagnostics { get; set; } = new();
 
+    // v2.6.4 — favoritos globais: só o ramal administrador, provando a chave de administrador
+    // (header X-Waven-Admin-Key), altera favoritos globais e os favoritos do próprio ramal admin.
+    // O servidor guarda só o SHA-256 (hex) da chave. Vazio = ninguém altera os globais.
+    public FavoritosOptions Favoritos { get; set; } = new();
+
+    public class FavoritosOptions
+    {
+        public string AdminRamal       { get; set; } = "100";
+        public string AdminChaveSha256 { get; set; } = string.Empty;
+    }
+
     public class DiagnosticsOptions
     {
         // Retencao: snapshots (heartbeats) sao volumosos e de baixo valor individual —

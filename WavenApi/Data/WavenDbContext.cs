@@ -8,6 +8,7 @@ public class WavenDbContext(DbContextOptions<WavenDbContext> options) : DbContex
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<Favorito> Favoritos => Set<Favorito>();
     public DbSet<CompanyConfigEntry> CompanyConfig => Set<CompanyConfigEntry>();
+    public DbSet<FavoritosGlobaisMeta> FavoritosGlobaisMeta => Set<FavoritosGlobaisMeta>();
 
     public DbSet<DiagnosticInstallation>    DiagnosticInstallations    => Set<DiagnosticInstallation>();
     public DbSet<DiagnosticSnapshot>        DiagnosticSnapshots        => Set<DiagnosticSnapshot>();
@@ -42,6 +43,12 @@ public class WavenDbContext(DbContextOptions<WavenDbContext> options) : DbContex
         modelBuilder.Entity<CompanyConfigEntry>(e =>
         {
             e.HasKey(c => c.Id);
+        });
+
+        modelBuilder.Entity<FavoritosGlobaisMeta>(e =>
+        {
+            e.HasKey(m => m.Id);
+            e.Property(m => m.Id).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<DiagnosticInstallation>(e =>

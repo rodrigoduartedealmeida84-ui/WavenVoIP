@@ -32,11 +32,46 @@ namespace WavenVoIP.Services
         private readonly CancellationTokenSource _cts = new();
         private int _syncEmAndamento;
 
+        // v2.6.4 — favoritos globais quase em tempo real: a cada 10s pergunta só a VERSÃO dos
+        // globais (um número). Se mudou, dispara o MESMO sync de sempre (OnTick) — nenhuma
+        // sincronização paralela. Só liga depois que a API mostrou ser 2.6.4+.
+        private readonly Timer _timerVersao;
+        private long _versaoGlobaisConhecida = -1;
+        private int _versaoEmAndamento;
+        private volatile bool _apiTemGlobais;
+        private static WavenApiSyncService? _instancia;
+
         public WavenApiSyncService(string ramal)
         {
             _ramal = ramal;
+            _instancia = this;
             // Sync a cada 60 segundos; primeira execução após 3s (deixa a UI carregar)
             _timer = new Timer(OnTick, null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(60));
+            _timerVersao = new Timer(OnTickVersao, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(10));
+        }
+
+        /// <summary>Pede um sync agora (ex.: logo depois do administrador alterar um global).</summary>
+        public static void SolicitarSyncImediato() => _instancia?.OnTick(null);
+
+        private void OnTickVersao(object? _)
+        {
+            if (_cts.IsCancellationRequested || !_apiTemGlobais) return;
+            if (Interlocked.CompareExchange(ref _versaoEmAndamento, 1, 0) != 0) return;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var v = await WavenApiService.ObterVersaoFavoritosGlobaisAsync().ConfigureAwait(false);
+                    if (v == null) return;
+                    FavoritesStorageService.PodeEditarGlobais = v.PodeEditarGlobais;
+                    if (v.Versao != Interlocked.Read(ref _versaoGlobaisConhecida))
+                    {
+                        Log($"FAVORITO_GLOBAL_VERSAO_MUDOU | de={Interlocked.Read(ref _versaoGlobaisConhecida)} para={v.Versao}");
+                        OnTick(null);
+                    }
+                }
+                finally { Interlocked.Exchange(ref _versaoEmAndamento, 0); }
+            }, _cts.Token).FireAndForget("WavenApiSyncService.OnTickVersao");
         }
 
         // ── Timer callback ────────────────────────────────────────────────────
@@ -73,7 +108,9 @@ namespace WavenVoIP.Services
             var state = CarregarState();
             if (!state.MigracaoConcluida)
             {
-                await MigrarFavoritosGlobaisAsync();
+                // v2.6.4 — NÃO promove mais os favoritos deste computador a globais: só o
+                // administrador define globais (a API recusaria de qualquer outro ramal).
+                Log("API_CONTACT_GLOBAL_FAVORITE_MIGRATION_SKIPPED | v2.6.4: globais só pelo administrador");
                 state.MigracaoConcluida = true;
                 SalvarState(state);
             }
@@ -114,7 +151,42 @@ namespace WavenVoIP.Services
             }
 
             // 4. Aplica contatos recebidos na storage local
-            AplicarContatos(sync.Contacts, sync.FavoritosAtuais);
+            if (sync.FavoritosGlobais != null)
+            {
+                // v2.6.4 — API com favoritos globais separados. O favorites.json passa a
+                // guardar só os PESSOAIS; os globais vão para favoritos-globais.json.
+                if (!state.BackupFavoritos264)
+                {
+                    FavoritesStorageService.BackupAntesDaMigracao264();
+                    state.BackupFavoritos264 = true;
+                    SalvarState(state);
+                }
+                FavoritesStorageService.PodeEditarGlobais = sync.PodeEditarGlobais;
+
+                // v2.6.4 — 1ª vez do administrador: os favoritos dele viram globais, na ordem dele.
+                if (sync.PodeEditarGlobais && !state.PromocaoAdmin264)
+                {
+                    if (await PromoverFavoritosDoAdminAsync(ContatoStorageService.Carregar(), _ramal).ConfigureAwait(false))
+                    {
+                        state.PromocaoAdmin264 = true;
+                        SalvarState(state);
+                        sync = await WavenApiService.SyncAsync(_ramal, null).ConfigureAwait(false) ?? sync;
+                    }
+                }
+
+                // Enquanto a promoção do administrador não terminar, não remove nada dos
+                // favoritos locais dele (usa a lista completa, como na 2.6.3).
+                var adminPendente = sync.PodeEditarGlobais && !state.PromocaoAdmin264;
+                AplicarContatos(sync.Contacts, adminPendente ? sync.FavoritosAtuais : (sync.FavoritosPessoais ?? new List<string>()));
+                AplicarFavoritosGlobais(sync.FavoritosGlobais ?? new List<WavenApiFavoritoGlobal>());
+                Interlocked.Exchange(ref _versaoGlobaisConhecida, sync.GlobaisVersao);
+                state.GlobaisVersao = sync.GlobaisVersao;
+                _apiTemGlobais = true;
+            }
+            else
+            {
+                AplicarContatos(sync.Contacts, sync.FavoritosAtuais);
+            }
             if (completo) { _syncCompletoFeito = true; Log($"API_CONTACT_SYNC_FULL | contacts={sync.Contacts.Count}"); }
 
             state.LastSyncUtc = sync.ServerTime;
@@ -386,6 +458,62 @@ namespace WavenVoIP.Services
             AtualizarFavoritosLocais(contatos, favSet);
         }
 
+        // v2.6.4 — substitui a cópia local da lista global pela lista da API (já ordenada e sem
+        // duplicidade). Só mexe em favoritos-globais.json; pessoais ficam intactos.
+        /// <summary>
+        /// Promove os favoritos deste computador (administrador) a globais, preservando a ordem.
+        /// Resolve o ID de cada um (vínculo, telefone ou criando o contato na API). Os promovidos
+        /// saem do favorites.json (passam a vir da lista global — sem duplicidade). Os que não
+        /// puderam ser resolvidos ficam como pessoais e a promoção é tentada de novo no próximo sync.
+        /// Retorna true quando TODOS foram promovidos.
+        /// </summary>
+        public static async Task<bool> PromoverFavoritosDoAdminAsync(List<Contato> contatos, string ramal)
+        {
+            var pessoais = FavoritesStorageService.Carregar().OrderBy(f => f.Ordem).ThenBy(f => f.Nome).ToList();
+            var ids = new List<string>();
+            var porId = new Dictionary<string, FavoriteItem>(StringComparer.OrdinalIgnoreCase);
+            var falhas = 0;
+            foreach (var f in pessoais)
+            {
+                var num = PhoneNumberNormalizer.NormalizeBrazilPhone(new string((f.Numero ?? "").Where(char.IsDigit).ToArray()));
+                var id = f.ContactId;
+                if (string.IsNullOrWhiteSpace(id))
+                    id = contatos.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.WavenApiId) &&
+                        PhoneNumberNormalizer.NormalizeBrazilPhone(new string((c.Numero ?? "").Where(char.IsDigit).ToArray())) == num)?.WavenApiId;
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    var (ok, c, _) = await WavenApiService.CriarContatoAsync(f.Nome, string.IsNullOrEmpty(num) ? f.Numero : num,
+                        empresa: null, observacao: null, ramal: ramal).ConfigureAwait(false);
+                    id = ok || c != null ? c?.Id : null;
+                }
+                if (string.IsNullOrWhiteSpace(id)) { falhas++; Log($"FAVORITO_PROMOCAO_SEM_ID | numero={FavoritesStorageService.MascararTelefone(f.Numero)}"); continue; }
+                if (porId.ContainsKey(id)) continue;
+                porId[id] = f; ids.Add(id);
+            }
+            if (ids.Count == 0) { Log($"FAVORITO_PROMOCAO | nada a promover falhas={falhas}"); return falhas == 0; }
+
+            var (st, ignorados) = await WavenApiService.PromoverFavoritosGlobaisAsync(ids, ramal).ConfigureAwait(false);
+            Log($"FAVORITO_PROMOCAO | status={st} enviados={ids.Count} ignorados={ignorados.Count} semId={falhas}");
+            if (st is < 200 or >= 300) return false;
+
+            var ign = new HashSet<string>(ignorados, StringComparer.OrdinalIgnoreCase);
+            var promovidos = new HashSet<FavoriteItem>(porId.Where(kv => !ign.Contains(kv.Key)).Select(kv => kv.Value));
+            FavoritesStorageService.Salvar(pessoais.Where(p => !promovidos.Contains(p)).ToList());
+            return falhas == 0 && ign.Count == 0;
+        }
+
+        public static void AplicarFavoritosGlobais(List<WavenApiFavoritoGlobal> globais)
+        {
+            var lista = globais
+                .Where(g => !string.IsNullOrWhiteSpace(g.ContactId) && !string.IsNullOrWhiteSpace(g.Numero))
+                .GroupBy(g => g.ContactId, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                .OrderBy(g => g.Ordem)
+                .Select(g => new FavoriteItem { ContactId = g.ContactId, Nome = g.Nome, Numero = g.Numero, Global = true })
+                .ToList();
+            if (FavoritesStorageService.SalvarGlobais(lista))
+                Log($"FAVORITO_GLOBAL_APLICADO | count={lista.Count}");
+        }
+
         private void AtualizarFavoritosLocais(List<Contato> contatos, HashSet<string> favoritosIds)
         {
             Log("FAVORITO_REFRESH | inicio sync de favoritos");
@@ -567,6 +695,17 @@ namespace WavenVoIP.Services
         {
             try
             {
+                // v2.6.4 — operação pendente que mexeria num favorito/contato GLOBAL sem ser o
+                // administrador: a API recusaria (403) para sempre. Descarta em vez de insistir.
+                if (!FavoritesStorageService.PodeEditarGlobais && string.IsNullOrWhiteSpace(SipConfig.CarregarSalva()?.WavenApiChaveAdmin) &&
+                    op.ContactId != null &&
+                    (op.Op is "UPDATE" or "DELETE" || op.Payload.Contains("\"global\"", StringComparison.OrdinalIgnoreCase)) &&
+                    (FavoritesStorageService.EhGlobal(null, op.ContactId) || op.Payload.Contains("\"global\"", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Log($"API_OFFLINE_OP_DESCARTADA_GLOBAL | op={op.Op} id={op.ContactId}");
+                    return true;
+                }
+
                 switch (op.Op)
                 {
                     case "CREATE":
@@ -666,6 +805,8 @@ namespace WavenVoIP.Services
 
         public void Dispose()
         {
+            try { _timerVersao.Dispose(); } catch { }
+            if (ReferenceEquals(_instancia, this)) _instancia = null;
             _cts.Cancel();
             _timer.Dispose();
             _cts.Dispose();
