@@ -1,7 +1,7 @@
 {
-    "versao": "2.6.3",
-    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.3/WavenVoIP.zip",
-    "sha256": "76482261f031ef066893ca8560e6574d3eb3d7a06d5beb15f27724b6548dc397",
-    "data": "2026-11-23",
-    "notas": "WavenVoIP v2.6.3 - Botao WhatsApp da tela da chamada envia para o telefone certo (o codigo do cliente no nome do contato nao e mais juntado ao numero); numero conferido antes do envio (DDD + celular/fixo validos). Toque e microfone iguais a 2.6.2."
+    "versao": "2.6.4",
+    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.4/WavenVoIP.zip",
+    "sha256": "f317746e30c5f230ba4ebe7ce91124484945d1af986f526d5eccaa439958f239",
+    "data": "2026-12-16",
+    "notas": "WavenVoIP v2.6.4 - Favoritos do ramal 100 viram globais; adicionar, remover e reorganizar vale para todos os ramais em segundos, sem reiniciar. Favoritos pessoais continuam e nao alteram os globais. Somente o ramal 100 autenticado (token da Waven API + chave de administrador) altera globais e os favoritos do 100. Demais funcoes iguais a 2.6.3."
 }
