@@ -61,7 +61,6 @@ namespace WavenVoIP.Views
             txtWhatsApiUrl.Text       = _whatsConfig.ApiUrl;
             txtWhatsToken.Password    = _whatsConfig.BearerToken;
             txtWhatsNumeroTeste.Text  = _whatsConfig.NumeroTeste;
-            txtWhatsMensagemTeste.Text = _whatsConfig.MensagemTeste;
 
             // SIP
             txtSipServidor.Text  = _sipConfig.ServerIp;
@@ -313,14 +312,13 @@ namespace WavenVoIP.Views
             _whatsConfig.ApiUrl = txtWhatsApiUrl.Text?.Trim() ?? string.Empty;
             _whatsConfig.BearerToken = txtWhatsToken.Password?.Trim() ?? string.Empty;
             _whatsConfig.NumeroTeste = txtWhatsNumeroTeste.Text?.Trim() ?? string.Empty;
-            _whatsConfig.MensagemTeste = txtWhatsMensagemTeste.Text?.Trim() ?? string.Empty;
             WhatsAppConfigService.Salvar(_whatsConfig);
 
             btnEnviarTesteWhatsApp.IsEnabled = false;
             txtWhatsResultado.Text = "Enviando teste...";
             try
             {
-                var resultado = await WhatsAppService.EnviarMensagemAsync(_whatsConfig.NumeroTeste, _whatsConfig.MensagemTeste, "teste_configuracao");
+                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(_whatsConfig.NumeroTeste, "teste_configuracao");
                 txtWhatsResultado.Text = $"HTTP {resultado.HttpStatusCode} | Número: {resultado.NumeroNormalizado} | Sucesso: {resultado.Sucesso}\n{resultado.RespostaBruta}\n{resultado.Debug}";
             }
             catch (System.Exception ex)
@@ -380,7 +378,6 @@ namespace WavenVoIP.Views
             _whatsConfig.ApiUrl        = txtWhatsApiUrl.Text?.Trim() ?? string.Empty;
             _whatsConfig.BearerToken   = txtWhatsToken.Password?.Trim() ?? string.Empty;
             _whatsConfig.NumeroTeste   = txtWhatsNumeroTeste.Text?.Trim() ?? string.Empty;
-            _whatsConfig.MensagemTeste = txtWhatsMensagemTeste.Text?.Trim() ?? string.Empty;
             WhatsAppConfigService.Salvar(_whatsConfig);
 
             // SIP — merge visible fields into existing config (never wipe hidden fields)

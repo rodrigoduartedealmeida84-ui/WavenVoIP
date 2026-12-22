@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text.Json;
 using WavenVoIP.Models;
@@ -27,7 +27,6 @@ namespace WavenVoIP.Services
             catch { cfg = new WhatsAppConfig(); }
 
             if (string.IsNullOrWhiteSpace(cfg.ApiUrl))         cfg.ApiUrl         = "https://api.wavenchat.com.br/v2/api/external/SEU_API_ID";
-            if (string.IsNullOrWhiteSpace(cfg.MensagemTeste))  cfg.MensagemTeste  = "Teste de envio pelo Waven VoIP.";
             return cfg;
         }
 

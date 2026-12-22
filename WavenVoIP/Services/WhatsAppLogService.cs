@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -45,6 +45,20 @@ namespace WavenVoIP.Services
                 string.Equals(l.Numero, numero, StringComparison.OrdinalIgnoreCase) &&
                 l.DataHora >= limite &&
                 l.HttpStatusCode >= 200 && l.HttpStatusCode < 300);
+        }
+
+        /// <summary>v2.6.7 — último envio aceito (2xx) para o número nos últimos <paramref name="minutos"/>.</summary>
+        public static WhatsAppEnvioLog? UltimoEnvioAceito(string numero, int minutos = 30)
+        {
+            if (string.IsNullOrWhiteSpace(numero)) return null;
+            var limite = DateTime.Now.AddMinutes(-minutos);
+            return Carregar()
+                .Where(l => string.Equals(l.Numero, numero, StringComparison.OrdinalIgnoreCase) &&
+                            l.DataHora >= limite &&
+                            (string.IsNullOrEmpty(l.Status) ? l.HttpStatusCode is >= 200 and < 300
+                                                            : l.Status == nameof(StatusEnvioWhatsApp.AceitoPelaApi)))
+                .OrderByDescending(l => l.DataHora)
+                .FirstOrDefault();
         }
 
         public static void Registrar(WhatsAppEnvioLog log)

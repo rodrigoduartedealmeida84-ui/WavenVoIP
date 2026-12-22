@@ -1,4 +1,4 @@
-// v2.6.5 — WhatsApp texto simples (servidor HTTP local, nunca a API real), fila offline e
+// v2.6.5/2.6.7 — WhatsApp SOMENTE template aprovado (servidor HTTP local, nunca a API real), fila offline e
 // espera de rede do autostart. Tudo em pasta temporária.
 using System.IO;
 using System.Net;
@@ -19,27 +19,25 @@ LogHelper.UsarPastaParaTestes(Path.Combine(tmp, "Logs"));
 WhatsAppConfigService.UsarPastaParaTestes(tmp);
 WhatsAppLogService.UsarPastaParaTestes(tmp);
 
-// ── Mensagem padrão / operador ─────────────────────────────────────────────
-Check("msg com nome", WhatsAppService.MontarMensagemPadrao("Rodrigo") == "Olá! Aqui é Rodrigo, da Almeida Gás. Em que posso ajudar?");
-Check("msg sem nome", WhatsAppService.MontarMensagemPadrao("  ") == "Olá! Aqui é a equipe da Almeida Gás. Em que posso ajudar?");
-Check("operador NomeUsuario", WhatsAppService.NomeOperadorLogado(new SipConfig { NomeUsuario = " Ana ", DisplayName = "X", RamalNome = "Y" }) == "Ana");
-Check("operador DisplayName", WhatsAppService.NomeOperadorLogado(new SipConfig { DisplayName = "Bia", RamalNome = "Y" }) == "Bia");
-Check("operador RamalNome", WhatsAppService.NomeOperadorLogado(new SipConfig { RamalNome = "Caio" }) == "Caio");
-Check("operador null", WhatsAppService.NomeOperadorLogado(null) == "");
+// ── v2.6.7: não existe mais caminho de texto livre nem consulta de janela no app ──
+var metodosWa = typeof(WhatsAppService).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Select(m => m.Name).ToList();
+Check("sem método de texto livre", !metodosWa.Any(n => n.Contains("Texto") || n == "EnviarMensagemAsync"), string.Join(",", metodosWa));
+Check("sem serviço de janela", typeof(WhatsAppService).Assembly.GetTypes().All(t => t.Name is not ("WhatsAppJanelaService" or "JanelaWhatsApp" or "EstadoJanela")));
+Check("config sem UrlConsultaJanela/MensagemTeste", typeof(WhatsAppConfig).GetProperty("UrlConsultaJanela") == null && typeof(WhatsAppConfig).GetProperty("MensagemTeste") == null);
 
-// ── Janela 24 h ─────────────────────────────────────────────────────────────
-Check("24h 131047", WhatsAppService.EhRestricaoJanela24h(400, "{\"error\":{\"code\":131047,\"message\":\"Re-engagement message\"}}"));
-Check("24h 200+131047", WhatsAppService.EhRestricaoJanela24h(200, "{\"status\":\"failed\",\"code\":131047}"));
-Check("24h frase em erro", WhatsAppService.EhRestricaoJanela24h(400, "Message failed: more than 24 hours since last customer message"));
-Check("24h eco em sucesso NAO", !WhatsAppService.EhRestricaoJanela24h(200, "{\"body\":\"entregamos em 24 horas\"}"));
-Check("24h outro erro NAO", !WhatsAppService.EhRestricaoJanela24h(500, "Internal error"));
-Check("24h vazio NAO", !WhatsAppService.EhRestricaoJanela24h(400, ""));
+// Config antiga (2.6.6) com campos removidos continua carregando, sem perder URL/token/número
+File.WriteAllText(Path.Combine(tmp, "whatsapp_config.json"), "{\"ApiUrl\":\"https://x/v2/api/external/abc\",\"BearerToken\":\"TK\",\"NumeroTeste\":\"66984671226\",\"MensagemTeste\":\"oi\",\"UrlConsultaJanela\":\"\"}");
+var cfgAntiga = WhatsAppConfigService.Carregar();
+Check("config antiga preservada", cfgAntiga.ApiUrl.EndsWith("/abc") && cfgAntiga.BearerToken == "TK" && cfgAntiga.NumeroTeste == "66984671226");
 
-// ── Envio com servidor local ───────────────────────────────────────────────
+// ── Envio com servidor local (simula o Waven Chat REAL: 200 + ticketId mesmo fora da janela) ──
 var porta = new Random().Next(52000, 58000);
 var prefixo = $"http://127.0.0.1:{porta}/v2/api/external/canal-teste/";
 var requisicoes = new List<(string Metodo, string Caminho, string Auth, string Corpo)>();
-var proximaResposta = (Status: 200, Corpo: "{\"ok\":true}");
+var todasRequisicoes = new List<string>();
+int ticketSeq = 69400;
+string RespostaWavenChat() => $"{{\"success\":true,\"data\":{{\"message\":\"Message sent successfully\",\"ticketId\":{Interlocked.Increment(ref ticketSeq)},\"idFront\":\"x\"}}}}";
+Func<(int Status, string Corpo)> proximaResposta = () => (200, RespostaWavenChat());
 var listener = new HttpListener(); listener.Prefixes.Add(prefixo); listener.Start();
 _ = Task.Run(async () =>
 {
@@ -47,86 +45,226 @@ _ = Task.Run(async () =>
     {
         HttpListenerContext ctx; try { ctx = await listener.GetContextAsync(); } catch { break; }
         using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-        lock (requisicoes) requisicoes.Add((ctx.Request.HttpMethod, ctx.Request.Url!.AbsolutePath, ctx.Request.Headers["Authorization"] ?? "", sr.ReadToEnd()));
-        var b = Encoding.UTF8.GetBytes(proximaResposta.Corpo);
-        ctx.Response.StatusCode = proximaResposta.Status; ctx.Response.ContentType = "application/json";
+        var corpo = sr.ReadToEnd();
+        lock (requisicoes) { requisicoes.Add((ctx.Request.HttpMethod, ctx.Request.Url!.AbsolutePath, ctx.Request.Headers["Authorization"] ?? "", corpo)); todasRequisicoes.Add(ctx.Request.HttpMethod + " " + ctx.Request.Url.AbsolutePath); }
+        var resp = proximaResposta();
+        var b = Encoding.UTF8.GetBytes(resp.Corpo);
+        ctx.Response.StatusCode = resp.Status; ctx.Response.ContentType = "application/json";
         ctx.Response.OutputStream.Write(b); ctx.Response.Close();
     }
 });
 WhatsAppConfigService.Salvar(new WhatsAppConfig { ApiUrl = prefixo.TrimEnd('/'), BearerToken = "TOKEN_TESTE_LOCAL" });
+Check("config salva sem campos removidos", !File.ReadAllText(Path.Combine(tmp, "whatsapp_config.json")).Contains("MensagemTeste"));
 
-var editada = "Olá! Aqui é Rodrigo, da Almeida Gás. Seu pedido sai em 24 horas 🙂\nLinha 2 \"aspas\"";
-var r1 = await WhatsAppService.EnviarTextoAsync("(66) 8467-1226", editada, "teste");
-Check("texto sucesso", r1.Sucesso && !r1.ForaDaJanela24h, r1.Debug);
-Check("texto 1 requisição", requisicoes.Count == 1, requisicoes.Count.ToString());
+requisicoes.Clear();
+var r1 = await WhatsAppService.EnviarTemplateWabaAsync("(66) 8128-8216", "teste");
+Check("template aceito, não 'entregue'", r1.Sucesso && r1.Status == StatusEnvioWhatsApp.AceitoPelaApi, r1.Debug);
+Check("template ticketId extraído", r1.TicketId.StartsWith("694"), r1.TicketId);
+Check("template 1 requisição", requisicoes.Count == 1, requisicoes.Count.ToString());
 if (requisicoes.Count >= 1)
 {
     var q = requisicoes[0];
-    Check("texto POST na URL do canal", q.Metodo == "POST" && q.Caminho == "/v2/api/external/canal-teste", q.Caminho);
-    Check("texto Bearer no cabeçalho", q.Auth == "Bearer TOKEN_TESTE_LOCAL");
+    Check("template POST em /template", q.Metodo == "POST" && q.Caminho == "/v2/api/external/canal-teste/template", q.Caminho);
+    Check("template Bearer no cabeçalho", q.Auth == "Bearer TOKEN_TESTE_LOCAL");
     using var d = JsonDocument.Parse(q.Corpo);
-    Check("texto número normalizado (9º dígito)", d.RootElement.GetProperty("number").GetString() == "5566984671226", q.Corpo);
-    Check("texto corpo = mensagem editada", d.RootElement.GetProperty("body").GetString() == editada);
-    Check("texto externalKey", (d.RootElement.GetProperty("externalKey").GetString() ?? "").StartsWith("waven_teste_"));
-    Check("texto sem template", !q.Corpo.Contains("template"));
+    Check("template número normalizado (9º dígito)", d.RootElement.GetProperty("number").GetString() == "5566981288216", q.Corpo);
+    var tpl = d.RootElement.GetProperty("templateData").GetProperty("template");
+    Check("template 'atendimento' pt_BR", tpl.GetProperty("name").GetString() == "atendimento" && tpl.GetProperty("language").GetProperty("code").GetString() == "pt_BR", q.Corpo);
+    Check("sem campo body (texto livre)", !d.RootElement.TryGetProperty("body", out _), q.Corpo);
     Check("token fora da URL", !q.Caminho.Contains("TOKEN"));
 }
-Check("log registrou mensagem", WhatsAppLogService.Carregar().Any(l => l.Mensagem == editada && l.HttpStatusCode == 200));
+var logTpl = WhatsAppLogService.Carregar().FirstOrDefault();
+Check("log registra modo/status/ticket", logTpl != null && logTpl.Modo == "template" && logTpl.Status == "AceitoPelaApi" && logTpl.TicketId == r1.TicketId);
+
+proximaResposta = () => (200, "{\"success\":false,\"error\":\"x\"}");
+var rF = await WhatsAppService.EnviarTemplateWabaAsync("66984671226", "teste");
+Check("200 com success:false = falha", !rF.Sucesso && rF.Status == StatusEnvioWhatsApp.Falhou);
+proximaResposta = () => (500, "{\"success\":true}");
+Check("HTTP 500 = falha", (await WhatsAppService.EnviarTemplateWabaAsync("66984671226", "teste")).Status == StatusEnvioWhatsApp.Falhou);
+proximaResposta = () => (200, RespostaWavenChat());
+Check("AnalisarResposta 200 sem corpo = aceito", WhatsAppService.AnalisarResposta(200, "").Status == StatusEnvioWhatsApp.AceitoPelaApi);
+Check("AnalisarResposta ticket", WhatsAppService.AnalisarResposta(200, "{\"success\":true,\"data\":{\"ticketId\":123}}").TicketId == "123");
 
 requisicoes.Clear();
-proximaResposta = (400, "{\"error\":{\"code\":131047,\"message\":\"Re-engagement message\"}}");
-var r2 = await WhatsAppService.EnviarTextoAsync("66984671226", "oi", "teste");
-Check("fora 24h detectado", r2.ForaDaJanela24h && !r2.Sucesso);
-Check("fora 24h sem template automático", requisicoes.Count == 1 && !requisicoes[0].Caminho.EndsWith("/template"));
+var rInv = await WhatsAppService.EnviarTemplateWabaAsync("104", "teste");
+Check("número inválido não envia", !rInv.Sucesso && rInv.Status == StatusEnvioWhatsApp.NaoEnviado && requisicoes.Count == 0);
 
-requisicoes.Clear();
-proximaResposta = (200, "{\"ok\":true}");
-var r3 = await WhatsAppService.EnviarTextoAsync("104", "oi", "teste");
-Check("número inválido não envia", !r3.Sucesso && requisicoes.Count == 0);
-var r4 = await WhatsAppService.EnviarTextoAsync("66984671226", "   ", "teste");
-Check("mensagem vazia não envia", !r4.Sucesso && requisicoes.Count == 0);
+// Duplicidade: falha registrada não conta como envio; log antigo (sem Status) com 200 conta
+Check("duplicado: falha recente não conta", WhatsAppLogService.UltimoEnvioAceito("5566984671226") == null);
+Check("duplicado: aceito recente conta", WhatsAppLogService.UltimoEnvioAceito("5566981288216")?.TicketId == r1.TicketId);
+var dirLegado = Path.Combine(tmp, "legado"); Directory.CreateDirectory(dirLegado); WhatsAppLogService.UsarPastaParaTestes(dirLegado);
+WhatsAppLogService.Registrar(new WhatsAppEnvioLog { Numero = "5566900000001", HttpStatusCode = 200, DataHora = DateTime.Now.AddMinutes(-5) });
+WhatsAppLogService.Registrar(new WhatsAppEnvioLog { Numero = "5566900000002", HttpStatusCode = 200, DataHora = DateTime.Now.AddMinutes(-45) });
+Check("duplicado: log 2.6.6 (só HTTP 200) conta", WhatsAppLogService.UltimoEnvioAceito("5566900000001") != null);
+Check("duplicado: fora de 30 min não conta", WhatsAppLogService.UltimoEnvioAceito("5566900000002") == null);
 
-var r5 = await WhatsAppService.EnviarTemplateWabaAsync("66984671226", "teste");
-Check("template continua funcionando", r5.Sucesso && requisicoes.Count == 1 && requisicoes[0].Caminho.EndsWith("/template") && requisicoes[0].Corpo.Contains("\"atendimento\""));
-
-// ── Janela (UI) ─────────────────────────────────────────────────────────────
+// ── Janela (UI) — fluxo completo com dispatcher ──────────────────────────────
 SipConfig.DefinirParaTestes(new SipConfig { NomeUsuario = "Rodrigo", Ramal = "100" });
-Exception? erroUi = null; string textoUi = ""; bool botaoAtivo = false, painelOculto = false;
-var th = new Thread(() =>
+Exception? erroUi = null;
+// Uma thread STA com o App do WavenVoIP (recursos/estilos); cada cenário roda com PushFrame
+// (sem Application.Run, para não executar o OnStartup real: mutex, autostart etc.).
+var filaUi = new System.Collections.Concurrent.BlockingCollection<(Func<Task> Corpo, ManualResetEventSlim Fim)>();
+var uiThread = new Thread(() =>
 {
+    if (Application.Current == null) new App().InitializeComponent();
+    SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(System.Windows.Threading.Dispatcher.CurrentDispatcher));
+    foreach (var (corpo, fim) in filaUi.GetConsumingEnumerable())
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        Task t;
+        try { t = corpo(); } catch (Exception ex) { t = Task.FromException(ex); }
+        t.ContinueWith(x => { if (x.Exception != null) erroUi = x.Exception.InnerException; frame.Continue = false; }, TaskScheduler.Default);
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+        fim.Set();
+    }
+});
+uiThread.SetApartmentState(ApartmentState.STA); uiThread.IsBackground = true; uiThread.Start();
+void Ui(Func<Task> corpo) { var fim = new ManualResetEventSlim(); filaUi.Add((corpo, fim)); fim.Wait(); }
+void Png(Window w, string nome)
+{
+    if (args.Length == 0) return;
     try
     {
-        if (Application.Current == null) new App().InitializeComponent();
-        var w = new WhatsAppMessageWindow("66984671226", "", "teste", "Cliente Teste");
-        textoUi = w.txtMensagem.Text; botaoAtivo = w.btnEnviar.IsEnabled;
-        painelOculto = w.panelJanela24h.Visibility == Visibility.Collapsed;
-        w.txtMensagem.Text = ""; var desativou = !w.btnEnviar.IsEnabled;
-        w.txtMensagem.Text = "editado"; if (!desativou || !w.btnEnviar.IsEnabled) throw new Exception("botão não acompanha o texto");
-        // opcional: grava PNG da janela (normal e com o aviso de 24 h) na pasta do 1º argumento
-        if (args.Length > 0)
-        {
-            w.txtMensagem.Text = textoUi;
-            void Png(string nome)
-            {
-                w.Show(); w.UpdateLayout();
-                var el = (FrameworkElement)w.Content;
-                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)el.ActualWidth, (int)el.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                bmp.Render(el);
-                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
-                using var fs = File.Create(Path.Combine(args[0], nome)); enc.Save(fs);
-            }
-            Png("whatsapp-texto.png");
-            w.panelJanela24h.Visibility = Visibility.Visible; w.UpdateLayout(); w.panelJanela24h.BringIntoView(); w.txtRetorno.Text = "Mensagem não enviada: fora da janela de 24 h do WhatsApp.";
-            Png("whatsapp-fora-24h.png");
-        }
-        w.Close();
+        var el = (FrameworkElement)w.Content;
+        el.Measure(new Size(w.Width, w.Height)); el.Arrange(new Rect(0, 0, w.Width, w.Height)); el.UpdateLayout();
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.Width, (int)w.Height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var fundo = new System.Windows.Media.DrawingVisual();
+        using (var dc = fundo.RenderOpen()) dc.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, w.Width, w.Height));
+        bmp.Render(fundo); bmp.Render(el);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = File.Create(Path.Combine(args[0], nome)); enc.Save(fs);
     }
-    catch (Exception ex) { erroUi = ex; }
+    catch (Exception ex) { Console.WriteLine($"(PNG {nome} não gerado: {ex.Message})"); }
+}
+
+// O WPF descarta o Application de teste no 1º processamento do dispatcher (não há Application.Run);
+// por isso todas as janelas são criadas antes, sem await.
+WhatsAppMessageWindow? wInc = null, wFalha = null, wDup = null;
+var fimCriar = new ManualResetEventSlim();
+filaUi.Add((() => {
+    wInc = new WhatsAppMessageWindow("66981288216", "", "contato", "Sebastião Entregador");
+    wFalha = new WhatsAppMessageWindow("66984671226", "", "contato", "Cliente Teste");
+    wDup = new WhatsAppMessageWindow("66981288216", "", "contato", "Sebastião Entregador");
+    return Task.CompletedTask; }, fimCriar));
+fimCriar.Wait();
+Check("UI: janelas criadas", wInc != null && wDup != null, erroUi?.ToString() ?? "");
+Check("UI: sem editor de texto livre", typeof(WhatsAppMessageWindow).GetField("txtMensagem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) == null);
+
+// Cenário do incidente (Sebastião, janela encerrada): só template, status "aceito", sem "✔", sem reenvio
+var dirUi1 = Path.Combine(tmp, "ui1"); Directory.CreateDirectory(dirUi1); WhatsAppLogService.UsarPastaParaTestes(dirUi1);
+string botao = "", retorno = "", tplUi = ""; bool ativoInicio = false; int reqTemplate = -1, reqTexto = -1, reqReenvio = -1; bool ativoDepois = true;
+Ui(async () =>
+{
+    var w = wInc!;
+    botao = w.txtBotaoEnviar.Text; tplUi = w.txtTemplate.Text; ativoInicio = w.btnEnviar.IsEnabled;
+    Png(w, "whatsapp-template.png");
+    requisicoes.Clear();
+    await w.EnviarAsync();
+    reqTemplate = requisicoes.Count(r => r.Caminho.EndsWith("/template")); reqTexto = requisicoes.Count(r => !r.Caminho.EndsWith("/template"));
+    retorno = w.txtRetorno.Text;
+    Png(w, "whatsapp-template-aceito.png");
+    requisicoes.Clear(); await w.EnviarAsync(); await w.EnviarAsync();
+    reqReenvio = requisicoes.Count; ativoDepois = w.btnEnviar.IsEnabled;
 });
-th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join();
-Check("janela abre", erroUi == null, erroUi?.Message ?? "");
-Check("janela msg preenchida c/ operador", textoUi == "Olá! Aqui é Rodrigo, da Almeida Gás. Em que posso ajudar?", textoUi);
-Check("janela enviar ativo e painel 24h oculto", botaoAtivo && painelOculto);
+Check("UI incidente: janela abre", erroUi == null, erroUi?.ToString() ?? "");
+Check("UI incidente: botão 'Enviar template aprovado' já ativo", botao == "Enviar template aprovado" && ativoInicio && tplUi.Contains("atendimento"), botao);
+Check("UI incidente: enviou template, nenhum texto livre", reqTemplate == 1 && reqTexto == 0, $"{reqTemplate}/{reqTexto}");
+Check("UI incidente: sem '✔' — aceito, entrega não confirmada", retorno.StartsWith("⏳") && retorno.Contains("não confirmada") && retorno.Contains("ticket") && !retorno.Contains("✔"), retorno);
+Check("UI incidente: depois de aceito não reenvia", reqReenvio == 0 && !ativoDepois);
+
+// Falha da API: mostra falha, permite nova tentativa
+erroUi = null; string retFalha = "", retFalha2 = ""; bool ativoAposFalha = false;
+Ui(async () =>
+{
+    var w = wFalha!;
+    proximaResposta = () => (500, "erro");
+    await w.EnviarAsync(); retFalha = w.txtRetorno.Text; ativoAposFalha = w.btnEnviar.IsEnabled;
+    Png(w, "whatsapp-falha.png");
+    proximaResposta = () => (200, RespostaWavenChat());
+    await w.EnviarAsync(); retFalha2 = w.txtRetorno.Text;
+});
+Check("UI falha: mostra '✘'", erroUi == null && retFalha.StartsWith("✘"), erroUi?.ToString() ?? retFalha);
+Check("UI falha: botão volta a ficar ativo", ativoAposFalha);
+Check("UI falha: nova tentativa aceita", retFalha2.StartsWith("⏳"), retFalha2);
+
+// Duplicado: outra janela para o mesmo número logo depois → 1º clique só avisa, 2º envia
+erroUi = null; string avisoDup = ""; int reqDup1 = -1, reqDup2 = -1;
+Ui(async () =>
+{
+    var w = wDup!;
+    requisicoes.Clear(); await w.EnviarAsync(); reqDup1 = requisicoes.Count; avisoDup = w.txtRetorno.Text;
+    await w.EnviarAsync(); reqDup2 = requisicoes.Count;
+});
+Check("UI duplicado: 1º clique só avisa (com ticket)", erroUi == null && reqDup1 == 0 && avisoDup.Contains("Já foi enviado") && avisoDup.Contains("ticket"), avisoDup);
+Check("UI duplicado: 2º clique consciente envia", reqDup2 == 1, reqDup2.ToString());
+filaUi.CompleteAdding();
+WhatsAppLogService.UsarPastaParaTestes(tmp);
+Check("nenhuma requisição fora de /template em todo o teste", todasRequisicoes.All(r => r == "POST /v2/api/external/canal-teste/template"), string.Join(";", todasRequisicoes.Distinct()));
+
+// ── v2.6.7: atualização obrigatória (servidor local de version.json; atualizador NÃO é aberto) ──
+{
+    var dirUp = Path.Combine(tmp, "update"); Directory.CreateDirectory(dirUp);
+    UpdateService.UsarPastaParaTestes(dirUp);
+    var portaUp = new Random().Next(58100, 59000);
+    var prefUp = $"http://127.0.0.1:{portaUp}/";
+    int consultas = 0; bool servidorNoAr = true; string corpoVersao = "";
+    var lUp = new HttpListener(); lUp.Prefixes.Add(prefUp); lUp.Start();
+    _ = Task.Run(async () =>
+    {
+        while (lUp.IsListening)
+        {
+            HttpListenerContext c; try { c = await lUp.GetContextAsync(); } catch { break; }
+            Interlocked.Increment(ref consultas);
+            var b = Encoding.UTF8.GetBytes(corpoVersao);
+            c.Response.StatusCode = servidorNoAr ? 200 : 503; c.Response.OutputStream.Write(b); c.Response.Close();
+        }
+    });
+    string VJson(bool obr) => $"{{\"versao\":\"9.9.9\",\"zip\":\"http://127.0.0.1/x.zip\",\"sha256\":\"ab\",\"obrigatoria\":{(obr ? "true" : "false")}}}";
+    UpdateService.VersionUrlParaTestes = prefUp + "version.json";
+    var lancamentos = new List<DateTime>();
+    UpdateService.LancadorParaTestes = (z, h, v) => { lock (lancamentos) lancamentos.Add(DateTime.Now); return Task.CompletedTask; };
+    UpdateService.IntervaloChamada = TimeSpan.FromMilliseconds(100);
+    bool emChamada = false; UpdateService.EmChamadaAtiva = () => emChamada;
+    void LimparTentativas() { foreach (var f in Directory.GetFiles(dirUp)) File.Delete(f); }
+
+    SipConfig.DefinirParaTestes(new SipConfig { NomeUsuario = "Rodrigo", Ramal = "100", AutoUpdateEnabled = false });
+    corpoVersao = VJson(false); LimparTentativas();
+    await UpdateService.VerificarAutomaticaAsync();
+    Check("update: não obrigatória + auto desativado = não atualiza", lancamentos.Count == 0);
+    corpoVersao = VJson(true); LimparTentativas();
+    await UpdateService.VerificarAutomaticaAsync();
+    Check("update: obrigatória ignora auto desativado", lancamentos.Count == 1, lancamentos.Count.ToString());
+
+    // ligação em andamento: espera (mesmo > 30 min na versão real) e atualiza logo após encerrar
+    lancamentos.Clear(); LimparTentativas(); emChamada = true;
+    var tUp = UpdateService.VerificarAutomaticaAsync();
+    await Task.Delay(1500);
+    Check("update: em ligação não atualiza", lancamentos.Count == 0 && !tUp.IsCompleted);
+    var fimCham = DateTime.Now; emChamada = false;
+    await tUp;
+    Check("update: atualiza logo após a ligação (<1 s)", lancamentos.Count == 1 && (lancamentos[0] - fimCham).TotalSeconds < 1, lancamentos.Count.ToString());
+
+    // falha anterior: pausa por 6 h; depois disso tenta de novo
+    lancamentos.Clear(); LimparTentativas();
+    var flag = Path.Combine(dirUp, "update_failed.flag"); File.WriteAllText(flag, "x");
+    await UpdateService.VerificarAutomaticaAsync();
+    Check("update: flag recente pausa", lancamentos.Count == 0);
+    File.SetLastWriteTime(flag, DateTime.Now.AddHours(-7));
+    await UpdateService.VerificarAutomaticaAsync();
+    Check("update: flag > 6 h tenta de novo", lancamentos.Count == 1 && !File.Exists(flag));
+
+    // offline → volta: verificação periódica atualiza sem reiniciar o app
+    lancamentos.Clear(); LimparTentativas(); servidorNoAr = false; consultas = 0;
+    UpdateService.IntervaloVerificacao = TimeSpan.FromSeconds(1);
+    _ = UpdateService.VerificarAtualizacaoAsync();   // 8 s iniciais, depois a cada 1 s (+5 s de estabilização)
+    await Task.Delay(TimeSpan.FromSeconds(10));
+    Check("update: offline não atualiza", lancamentos.Count == 0 && consultas >= 1, consultas.ToString());
+    servidorNoAr = true;
+    for (int i = 0; i < 20 && lancamentos.Count == 0; i++) await Task.Delay(500);
+    Check("update: reconectou → atualiza sozinho", lancamentos.Count >= 1, consultas.ToString());
+    lUp.Stop();
+    UpdateService.LancadorParaTestes = null; UpdateService.VersionUrlParaTestes = null;
+}
 
 // ── Fila offline: recusa definitiva sai da fila; falha temporária continua ─────
 var op = new WavenApiOfflineOp { Op = "UPDATE", ContactId = "x" };

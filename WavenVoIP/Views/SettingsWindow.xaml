@@ -531,8 +531,8 @@
                                             <TextBox x:Name="txtWhatsNumeroTeste" Height="42" Margin="0" ToolTip="(66) 98467-1226"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Mensagem" FontSize="12" Margin="0,0,0,4"/>
-                                            <TextBox x:Name="txtWhatsMensagemTeste" Height="42" Margin="0"/>
+                                            <TextBlock Text="Conteúdo" FontSize="12" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Template aprovado &quot;atendimento&quot;" Height="42" Padding="0,12,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <Button x:Name="btnEnviarTesteWhatsApp" Grid.Column="4" Content="Enviar" Height="42" VerticalAlignment="Bottom" Style="{StaticResource SecondaryButtonStyle}" Click="BtnEnviarTesteWhatsApp_Click"/>
                                     </Grid>

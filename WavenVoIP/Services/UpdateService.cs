@@ -18,13 +18,21 @@ public static class UpdateService
     private static readonly string LocalAppData =
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-    private static readonly string FlagPath =
+    private static string FlagPath =
         Path.Combine(LocalAppData, "WavenVoIP", "update_failed.flag");
 
-    private static readonly string AttemptsPath =
+    private static string AttemptsPath =
         Path.Combine(LocalAppData, "WavenVoIP", "update_attempts.txt");
 
+    internal static void UsarPastaParaTestes(string pasta)
+    {
+        FlagPath = Path.Combine(pasta, "update_failed.flag");
+        AttemptsPath = Path.Combine(pasta, "update_attempts.txt");
+    }
+
     public static Func<bool>? EmChamadaAtiva { get; set; }
+    internal static Func<string, string, string, Task>? LancadorParaTestes;   // testes: não abre o atualizador
+    internal static string? VersionUrlParaTestes;
 
     public static event Action<UpdateProgress>? ProgressoChanged;
     public static UpdateProgress EstadoAtual { get; private set; } = new UpdateProgress();
@@ -107,39 +115,58 @@ public static class UpdateService
 
     // ── Public entry points ───────────────────────────────────────────────────
 
+    // v2.6.7 — atualização obrigatória: além da verificação ao abrir, verifica a cada 15 min e
+    // logo que a rede volta; em ligação espera o fim (sem limite) e atualiza em seguida.
+    internal static TimeSpan IntervaloVerificacao = TimeSpan.FromMinutes(15);
+    internal static TimeSpan IntervaloChamada     = TimeSpan.FromSeconds(10);
+    internal static TimeSpan FlagFalhaExpira      = TimeSpan.FromHours(6);
+    private static int _loopIniciado;
+    private static readonly SemaphoreSlim _gatilho = new(0, 1);
+
     public static async Task VerificarAtualizacaoAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(8));
+        if (Interlocked.Exchange(ref _loopIniciado, 1) == 1) return;
+        try
+        {
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (_, e) =>
+            {
+                if (!e.IsAvailable) return;
+                LogHelper.Update("[REDE_VOLTOU] Rede disponivel — verificando atualizacao");
+                try { _gatilho.Release(); } catch (SemaphoreFullException) { }
+            };
+        }
+        catch { }
 
+        while (true)
+        {
+            try { await VerificarAutomaticaAsync(); }
+            catch (Exception ex) { LogHelper.Update($"[CHECK_LOOP_ERROR] {ex.Message}", LogLevel.WARN); }
+            await _gatilho.WaitAsync(IntervaloVerificacao);
+            await Task.Delay(TimeSpan.FromSeconds(5)); // rede recém-voltada: DNS/rota estabilizarem
+        }
+    }
+
+    internal static async Task VerificarAutomaticaAsync()
+    {
         if (TemFalhaFlag())
         {
-            LogHelper.Update("[AUTO_UPDATE_PAUSED] Flag de falha encontrada — atualizacao automatica pausada");
-            Reportar(new UpdateProgress
+            // Falha anterior pausa a atualização automática (evita loop); a obrigatória tenta de novo após 6 h.
+            DateTime criada = DateTime.MinValue;
+            try { criada = File.GetLastWriteTime(FlagPath); } catch { }
+            if (DateTime.Now - criada < FlagFalhaExpira)
             {
-                Stage        = UpdateStage.Error,
-                Message      = "Atualizacoes automaticas pausadas (falha anterior detectada)",
-                ErrorMessage = "Abra Configuracoes > Atualizacoes para limpar a falha ou verificar manualmente."
-            });
-            return;
-        }
-
-        var cfg = WavenVoIP.SipConfig.CarregarSalva();
-        if (cfg != null && !cfg.AutoUpdateEnabled)
-        {
-            LogHelper.Update("[CHECK_AUTO_SKIP] Atualizacoes automaticas desativadas nas configuracoes");
-            return;
-        }
-
-        if (!RegistrarTentativaEVerificarLoop())
-        {
-            LogHelper.Update("[UPDATE_LOOP_GUARD] Atualizacao bloqueada por anti-loop");
-            Reportar(new UpdateProgress
-            {
-                Stage        = UpdateStage.Error,
-                Message      = "Atualizacao automatica bloqueada (muitas tentativas recentes)",
-                ErrorMessage = "Abra Configuracoes > Atualizacoes para limpar a falha."
-            });
-            return;
+                LogHelper.Update("[AUTO_UPDATE_PAUSED] Flag de falha recente — atualizacao automatica pausada");
+                Reportar(new UpdateProgress
+                {
+                    Stage        = UpdateStage.Error,
+                    Message      = "Atualizacoes automaticas pausadas (falha anterior detectada)",
+                    ErrorMessage = "Abra Configuracoes > Atualizacoes para limpar a falha ou verificar manualmente."
+                });
+                return;
+            }
+            LogHelper.Update("[AUTO_UPDATE_RETRY] Flag de falha com mais de 6 h — nova tentativa");
+            try { File.Delete(FlagPath); } catch { }
         }
 
         await ExecutarVerificacaoAsync(manual: false);
@@ -172,7 +199,7 @@ public static class UpdateService
             // Cache-busting: raw.githubusercontent.com fica atras de CDN e pode servir
             // uma copia antiga por alguns minutos apos um push. A query string unica
             // forca tratamento como recurso novo e evita falso "ja esta atualizado".
-            var urlComCacheBusting = $"{VersionUrl}?ticks={DateTime.UtcNow.Ticks}";
+            var urlComCacheBusting = $"{VersionUrlParaTestes ?? VersionUrl}?ticks={DateTime.UtcNow.Ticks}";
             LogHelper.Update($"[CHECK_URL] {urlComCacheBusting}");
 
             string json;
@@ -256,19 +283,37 @@ public static class UpdateService
 
             if (!manual)
             {
-                for (int i = 0; i < 60 && EmChamadaAtiva?.Invoke() == true; i++)
+                var obrigatoria = root.TryGetProperty("obrigatoria", out var pObr) && pObr.ValueKind == JsonValueKind.True;
+                var cfgAuto = WavenVoIP.SipConfig.CarregarSalva();
+                if (!obrigatoria && cfgAuto != null && !cfgAuto.AutoUpdateEnabled)
                 {
-                    LogHelper.Update("[AGUARD_CHAMADA] Chamada ativa, aguardando 30 s...");
-                    await Task.Delay(TimeSpan.FromSeconds(30));
+                    LogHelper.Update("[CHECK_AUTO_SKIP] Atualizacoes automaticas desativadas e versao nao obrigatoria");
+                    return UpdateCheckResult.EmDia;
                 }
+                LogHelper.Update($"[OBRIGATORIA] {obrigatoria}");
 
                 if (EmChamadaAtiva?.Invoke() == true)
                 {
-                    LogHelper.Update("[SKIP] Em chamada por muito tempo — update adiado para proxima sessao");
-                    return UpdateCheckResult.EmDia;
+                    LogHelper.Update("[AGUARD_CHAMADA] Chamada ativa — atualizacao logo apos o encerramento");
+                    while (EmChamadaAtiva?.Invoke() == true)
+                        await Task.Delay(IntervaloChamada);
+                    LogHelper.Update("[CHAMADA_ENCERRADA] Iniciando atualizacao");
                 }
 
-                await LancarUpdaterAsync(zipUrl, sha256, versaoRemota);
+                if (!RegistrarTentativaEVerificarLoop())
+                {
+                    LogHelper.Update("[UPDATE_LOOP_GUARD] Atualizacao bloqueada por anti-loop");
+                    Reportar(new UpdateProgress
+                    {
+                        Stage        = UpdateStage.Error,
+                        Message      = "Atualizacao automatica bloqueada (muitas tentativas recentes)",
+                        ErrorMessage = "Abra Configuracoes > Atualizacoes para limpar a falha."
+                    });
+                    return UpdateCheckResult.Erro;
+                }
+
+                if (LancadorParaTestes != null) await LancadorParaTestes(zipUrl, sha256, versaoRemota);
+                else await LancarUpdaterAsync(zipUrl, sha256, versaoRemota);
             }
 
             return UpdateCheckResult.AtualizacaoIniciada;

@@ -4,7 +4,7 @@ namespace WavenVoIP.Services
 {
     public static class VersionService
     {
-        public const string Versao  = "2.6.6";
+        public const string Versao  = "2.6.7";
         public const string NomeApp = "WavenVoIP";
 
         public static readonly DateTime DataBuild = new DateTime(2026, 12, 22);
@@ -13,6 +13,13 @@ namespace WavenVoIP.Services
         public static string VersaoComData  => $"{NomeApp} v{Versao}  •  build {DataBuild:dd/MM/yyyy}";
 
         public static string Changelog =>
+            "v2.6.7 — WhatsApp somente com template aprovado (22/12/2026)\n" +
+            "• [FIX] WhatsApp: envia exclusivamente o template aprovado \"atendimento\" pela conexão oficial; o texto livre foi removido (fora da janela de 24 h ele era aceito pelo Waven Chat e descartado pelo WhatsApp sem aviso)\n" +
+            "• [FIX] WhatsApp: resposta da API passa a aparecer como \"aceito pelo Waven Chat (ticket N), entrega não confirmada\" — nunca mais \"enviada\" só pelo HTTP 200; resposta com success:false é falha\n" +
+            "• [FIX] WhatsApp: proteção contra duplicidade — novo envio para o mesmo número em 30 min pede confirmação (2º clique) e mostra o ticket anterior; o botão trava depois de aceito\n" +
+            "• [NEW] Atualização obrigatória: verifica a cada 15 min e assim que a rede volta, sem reiniciar o Windows; em ligação espera o encerramento e atualiza logo depois; reabre só o aplicativo\n" +
+            "• [FIX] Configurações: \"Mensagem de teste\" removida; o teste também envia o template aprovado\n" +
+            "\n" +
             "v2.6.6 — Atualizador com rollback seguro e uma única cópia no início automático (22/12/2026)\n" +
             "• [FIX] Atualizador: se a instalação falhar, restaura exatamente a versão que estava instalada (antes podia escolher um backup antigo pela ordem dos nomes das pastas)\n" +
             "• [FIX] Atualizador: sem backup completo da versão atual a atualização é cancelada antes de alterar o app; a limpeza de backups nunca apaga o recém-criado nem backups manuais\n" +

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using Microsoft.Win32;
@@ -5037,8 +5037,6 @@ private void Tecla_Click(object sender, RoutedEventArgs e)
                     txtWhatsBearerToken.Password = whats.BearerToken ?? string.Empty;
                 if (txtWhatsNumeroTeste != null)
                     txtWhatsNumeroTeste.Text = whats.NumeroTeste ?? string.Empty;
-                if (txtWhatsMensagemTeste != null)
-                    txtWhatsMensagemTeste.Text = string.IsNullOrWhiteSpace(whats.MensagemTeste) ? "Teste de envio pelo Waven VoIP." : whats.MensagemTeste;
                 if (txtWhatsStatus != null)
                     txtWhatsStatus.Text = string.IsNullOrWhiteSpace(whats.BearerToken) ? "WhatsApp: configure URL e token" : "WhatsApp: configurado";
 
@@ -5125,8 +5123,7 @@ private void Tecla_Click(object sender, RoutedEventArgs e)
                 {
                     ApiUrl = txtWhatsApiUrl?.Text?.Trim() ?? string.Empty,
                     BearerToken = txtWhatsBearerToken?.Password?.Trim() ?? string.Empty,
-                    NumeroTeste = txtWhatsNumeroTeste?.Text?.Trim() ?? string.Empty,
-                    MensagemTeste = txtWhatsMensagemTeste?.Text?.Trim() ?? "Teste de envio pelo Waven VoIP."
+                    NumeroTeste = txtWhatsNumeroTeste?.Text?.Trim() ?? string.Empty
                 });
 
                 try
@@ -5203,8 +5200,7 @@ private void Tecla_Click(object sender, RoutedEventArgs e)
                 {
                     ApiUrl = txtWhatsApiUrl?.Text?.Trim() ?? string.Empty,
                     BearerToken = txtWhatsBearerToken?.Password?.Trim() ?? string.Empty,
-                    NumeroTeste = txtWhatsNumeroTeste?.Text?.Trim() ?? string.Empty,
-                    MensagemTeste = txtWhatsMensagemTeste?.Text?.Trim() ?? "Teste de envio pelo Waven VoIP."
+                    NumeroTeste = txtWhatsNumeroTeste?.Text?.Trim() ?? string.Empty
                 };
 
                 WhatsAppConfigService.Salvar(config);
@@ -5216,7 +5212,7 @@ private void Tecla_Click(object sender, RoutedEventArgs e)
                 }
 
                 txtWhatsStatus.Text = "WhatsApp: enviando teste...";
-                var resultado = await WhatsAppService.EnviarMensagemAsync(config.NumeroTeste, config.MensagemTeste, "teste_configuracao");
+                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(config.NumeroTeste, "teste_configuracao");
                 txtWhatsStatus.Text = resultado.Sucesso ? $"WhatsApp: teste enviado • HTTP {resultado.HttpStatusCode}" : $"WhatsApp: falha • HTTP {resultado.HttpStatusCode}";
 
                 MessageBox.Show(

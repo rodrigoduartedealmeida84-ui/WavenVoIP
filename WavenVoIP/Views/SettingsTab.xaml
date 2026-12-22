@@ -45,8 +45,8 @@
                         <TextBlock Text="Número de teste" FontWeight="Bold"/>
                         <TextBox x:Name="txtWhatsAppNumeroTeste" Margin="0,6,0,12" Height="34"/>
 
-                        <TextBlock Text="Mensagem de teste" FontWeight="Bold"/>
-                        <TextBox x:Name="txtWhatsAppMensagemTeste" Margin="0,6,0,12" Height="74" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
+                        <TextBlock Text="Conteúdo do teste" FontWeight="Bold"/>
+                        <TextBlock Text="Template aprovado &quot;atendimento&quot; (nunca texto livre)" Margin="0,6,0,12"/>
 
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <Button x:Name="btnWhatsAppTeste" Content="Enviar teste" Width="140" Height="38" Click="BtnWhatsAppTeste_Click"/>

@@ -28,9 +28,6 @@ namespace WavenVoIP.Views
             txtWhatsAppApiUrl.Text = _whatsAppConfig.ApiUrl;
             txtWhatsAppBearerToken.Password = _whatsAppConfig.BearerToken;
             txtWhatsAppNumeroTeste.Text = _whatsAppConfig.NumeroTeste;
-            txtWhatsAppMensagemTeste.Text = string.IsNullOrWhiteSpace(_whatsAppConfig.MensagemTeste)
-                ? "Teste de envio pelo Waven VoIP."
-                : _whatsAppConfig.MensagemTeste;
         }
 
         private void SalvarWhatsAppDaTela()
@@ -38,7 +35,6 @@ namespace WavenVoIP.Views
             _whatsAppConfig.ApiUrl = txtWhatsAppApiUrl.Text?.Trim() ?? string.Empty;
             _whatsAppConfig.BearerToken = txtWhatsAppBearerToken.Password?.Trim() ?? string.Empty;
             _whatsAppConfig.NumeroTeste = txtWhatsAppNumeroTeste.Text?.Trim() ?? string.Empty;
-            _whatsAppConfig.MensagemTeste = txtWhatsAppMensagemTeste.Text ?? string.Empty;
             WhatsAppConfigService.Salvar(_whatsAppConfig);
         }
 
@@ -85,9 +81,8 @@ namespace WavenVoIP.Views
 
             try
             {
-                var resultado = await WhatsAppService.EnviarMensagemAsync(
+                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(
                     _whatsAppConfig.NumeroTeste,
-                    _whatsAppConfig.MensagemTeste,
                     "teste_configuracao");
 
                 txtWhatsAppStatus.Text = resultado.Sucesso

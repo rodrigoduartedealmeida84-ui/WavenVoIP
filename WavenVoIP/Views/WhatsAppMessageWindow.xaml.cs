@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
+using WavenVoIP.Models;
 using WavenVoIP.Services;
 
 namespace WavenVoIP.Views
@@ -17,12 +19,8 @@ namespace WavenVoIP.Views
             _tipoEvento    = tipoEvento;
             _numeroOriginal = numero;
 
-            // v2.6.5 — mensagem de texto pronta (nome do operador logado), totalmente editável
-            txtMensagem.Text = string.IsNullOrWhiteSpace(mensagemPadrao)
-                ? WhatsAppService.MontarMensagemPadrao(WhatsAppService.NomeOperadorLogado(SipConfig.CarregarSalva()))
-                : mensagemPadrao;
-            txtMensagem.TextChanged += (_, _) => btnEnviar.IsEnabled = !string.IsNullOrWhiteSpace(txtMensagem.Text);
-            Loaded += (_, _) => { txtMensagem.Focus(); txtMensagem.CaretIndex = txtMensagem.Text.Length; };
+            // v2.6.7 — só o template aprovado; o botão fica ativo até um envio ser aceito.
+            Loaded += (_, _) => btnEnviar.Focus();
 
             var temNome = !string.IsNullOrWhiteSpace(nome);
 
@@ -72,84 +70,59 @@ namespace WavenVoIP.Views
 
         private string NumeroDestino() => panelNumeroManual.Visibility == Visibility.Visible ? txtNumero.Text : _numeroOriginal;
 
-        // v2.6.5 — um clique envia a mensagem revisada (a própria janela é a confirmação).
-        private async void BtnEnviar_Click(object sender, RoutedEventArgs e)
+        // ── v2.6.7 — envio exclusivo do template aprovado; HTTP 200 = "aceito", nunca "entregue" ──
+
+        private bool _enviando, _enviado, _duplicadoConfirmado;
+        private string? _externalKey;            // mesma chave nas novas tentativas desta janela
+        private string _numeroDuplicado = "";
+
+        private void AtualizarBotao() => btnEnviar.IsEnabled = !_enviando && !_enviado;
+
+        private void MostrarStatus(string texto, Color cor) { txtRetorno.Text = texto; txtRetorno.Foreground = new SolidColorBrush(cor); }
+
+        private static readonly Color Verde = Color.FromRgb(21, 128, 61), Ambar = Color.FromRgb(180, 83, 9), Vermelho = Color.FromRgb(185, 28, 28);
+
+        private async void BtnEnviar_Click(object sender, RoutedEventArgs e) => await EnviarAsync();
+
+        internal async Task EnviarAsync()
         {
-            if (string.IsNullOrWhiteSpace(txtMensagem.Text)) return;
-            btnEnviar.IsEnabled   = false;
-            panelJanela24h.Visibility = Visibility.Collapsed;
-            txtRetorno.Text       = "Enviando mensagem...";
-            txtRetorno.Foreground = (Brush)FindResource("MutedBrush");
+            if (_enviando || _enviado) return;
+            var numero = WhatsAppService.NormalizarTelefoneParaEnvio(NumeroDestino());
+
+            // Duplicado: mesmo número já teve envio aceito há pouco → exige 2º clique consciente.
+            var anterior = WhatsAppLogService.UltimoEnvioAceito(numero, 30);
+            if (anterior != null && !(_duplicadoConfirmado && _numeroDuplicado == numero))
+            {
+                _duplicadoConfirmado = true; _numeroDuplicado = numero;
+                MostrarStatus($"⚠ Já foi enviado o template para este número às {anterior.DataHora:HH:mm}" +
+                              $"{(string.IsNullOrEmpty(anterior.TicketId) ? "" : $" (ticket {anterior.TicketId})")}. " +
+                              "Confira no Waven Chat. Para enviar outro mesmo assim, clique de novo.", Ambar);
+                return;
+            }
+
+            _enviando = true; AtualizarBotao();
+            MostrarStatus("Enviando template aprovado...", Color.FromRgb(100, 116, 139));
             try
             {
-                var resultado = await WhatsAppService.EnviarTextoAsync(NumeroDestino(), txtMensagem.Text, _tipoEvento);
-                if (resultado.Sucesso)
-                {
-                    txtRetorno.Text       = "✔ Mensagem enviada pelo WhatsApp.";
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61));
-                    _enviado = true;
-                }
-                else if (resultado.ForaDaJanela24h)
-                {
-                    // Nunca envia o template sozinho: mostra a restrição e deixa o operador decidir.
-                    panelJanela24h.Visibility = Visibility.Visible;
-                    panelJanela24h.UpdateLayout();
-                    panelJanela24h.BringIntoView();
-                    txtRetorno.Text       = "Mensagem não enviada: fora da janela de 24 h do WhatsApp.";
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9));
-                }
-                else
-                {
-                    txtRetorno.Text       = $"✘ {ObterMensagemErro(resultado.HttpStatusCode, resultado.Debug)}";
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-                }
+                _externalKey ??= WhatsAppService.GerarExternalKey(_tipoEvento);
+                MostrarResultado(await WhatsAppService.EnviarTemplateWabaAsync(NumeroDestino(), _tipoEvento, _externalKey));
             }
-            catch (Exception ex)
-            {
-                txtRetorno.Text       = $"✘ {ex.Message}";
-                txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-            }
-            finally
-            {
-                btnEnviar.IsEnabled = !_enviado && !string.IsNullOrWhiteSpace(txtMensagem.Text);
-            }
+            catch (Exception ex) { MostrarStatus($"✘ Falha: {ex.Message}", Vermelho); }
+            finally { _enviando = false; AtualizarBotao(); }
         }
 
-        private bool _enviado;
-
-        // Template aprovado: só com clique explícito do operador, depois do aviso das 24 h.
-        private async void BtnEnviarTemplate_Click(object sender, RoutedEventArgs e)
+        internal void MostrarResultado(WhatsAppResultado r)
         {
-            btnEnviarTemplate.IsEnabled = false;
-            btnEnviar.IsEnabled = false;
-            txtRetorno.Text       = "Enviando template aprovado...";
-            txtRetorno.Foreground = (Brush)FindResource("MutedBrush");
-            try
+            switch (r.Status)
             {
-                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(NumeroDestino(), _tipoEvento);
-                if (resultado.Sucesso)
-                {
-                    panelJanela24h.Visibility = Visibility.Collapsed;
-                    txtRetorno.Text       = "✔ Template enviado. Aguarde o cliente responder para enviar mensagens livres.";
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61));
+                case StatusEnvioWhatsApp.AceitoPelaApi:
                     _enviado = true;
-                }
-                else
-                {
-                    txtRetorno.Text       = $"✘ {ObterMensagemErro(resultado.HttpStatusCode, resultado.Debug)}";
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-                    btnEnviarTemplate.IsEnabled = true;
-                }
-            }
-            catch (Exception ex)
-            {
-                txtRetorno.Text       = $"✘ {ex.Message}";
-                txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-                btnEnviarTemplate.IsEnabled = true;
-            }
-            finally
-            {
-                btnEnviar.IsEnabled = !_enviado && !string.IsNullOrWhiteSpace(txtMensagem.Text);
+                    var ticket = string.IsNullOrEmpty(r.TicketId) ? "" : $" (ticket {r.TicketId})";
+                    MostrarStatus($"⏳ Template aceito pelo Waven Chat{ticket}. Entrega no WhatsApp ainda não confirmada — acompanhe no Waven Chat.", Ambar);
+                    break;
+                case StatusEnvioWhatsApp.Entregue: _enviado = true; MostrarStatus("✔ Entregue no WhatsApp.", Verde); break;
+                case StatusEnvioWhatsApp.Lido:     _enviado = true; MostrarStatus("✔ Lida pelo cliente.", Verde); break;
+                default: MostrarStatus($"✘ Falha no envio: {ObterMensagemErro(r.HttpStatusCode, r.Debug)}", Vermelho); break;
             }
         }
 

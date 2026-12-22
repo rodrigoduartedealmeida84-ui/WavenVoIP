@@ -1449,8 +1449,8 @@
                                                             <TextBox x:Name="txtWhatsNumeroTeste" Height="36"/>
                                                         </StackPanel>
                                                         <StackPanel Grid.Row="2" Grid.Column="1" Margin="10,0,0,10">
-                                                            <TextBlock Text="Mensagem de teste" FontWeight="SemiBold"/>
-                                                            <TextBox x:Name="txtWhatsMensagemTeste" Height="36"/>
+                                                            <TextBlock Text="Conteúdo do teste" FontWeight="SemiBold"/>
+                                                            <TextBlock Text="Template aprovado &quot;atendimento&quot;" Height="36" Padding="0,9,0,0" Foreground="{StaticResource MutedBrush}"/>
                                                         </StackPanel>
                                                         <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right">
                                                             <TextBlock x:Name="txtWhatsStatus" Text="WhatsApp: aguardando configuração" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,12,0"/>
