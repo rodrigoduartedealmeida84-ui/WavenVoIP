@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -14,9 +14,18 @@ namespace WavenVoIP.Services
             "WavenVoIP",
             "contatos.json");
 
-        private static List<Contato>? _cache;
-        private static DateTime _cacheExpiry = DateTime.MinValue;
-        private static readonly object _cacheLock = new object();
+        // v2.6.5 — desempenho: a resolução de nome (histórico, chamadas, painel de ramais) percorria
+        // os ~10 mil contatos normalizando cada número a CADA consulta e, com o cache vencido, relia o
+        // arquivo segurando o mesmo lock das sincronizações — a tela ficava parada enquanto o sync do
+        // Google gravava. Agora: índice por número (consulta O(1)), refeito a cada gravação; se o
+        // arquivo estiver em uso por uma sincronização, a tela usa o índice anterior sem esperar.
+        private sealed class IndiceNomes
+        {
+            public readonly Dictionary<string, (int Pos, string Nome)> PorNumero = new(StringComparer.Ordinal);
+            public readonly Dictionary<string, (int Pos, string Nome)> PorFinal8 = new(StringComparer.Ordinal);
+            public DateTime Expira = DateTime.Now.AddSeconds(300);
+        }
+        private static volatile IndiceNomes? _indice;
 
         // v2.5.0 — contatos salvos desapareciam (caso real: "Suporte Dlink", 12→13/10/2026).
         // Várias sincronizações (Google, empresa, Waven API, deduplicação da tela) leem e regravam
@@ -31,6 +40,13 @@ namespace WavenVoIP.Services
         private static readonly object _ioLock = new object();
         private static string? _ultimoJsonBom;
         private static readonly JsonSerializerOptions _jsonGravacao = new JsonSerializerOptions { WriteIndented = true };
+
+        // v2.6.5 — testes de desempenho: arquivo temporário, nunca os contatos reais.
+        internal static void UsarArquivoParaTestes(string caminho)
+        {
+            lock (_ioLock) { _path = caminho; _ultimoJsonBom = null; }
+            _indice = null;
+        }
 
         public static List<Contato> Carregar()
         {
@@ -94,10 +110,9 @@ namespace WavenVoIP.Services
                 if (File.Exists(_path)) File.Replace(tmp, _path, null);
                 else File.Move(tmp, _path);
                 _ultimoJsonBom = json;
+                // índice de nomes refeito aqui mesmo (quem grava já está fora da tela na maioria dos casos)
+                _indice = CriarIndice(contatos);
             }
-            // sem lock aqui: quem resolve nomes segura _cacheLock e depois lê o arquivo (_ioLock);
-            // pegar _cacheLock com _ioLock na mão inverteria a ordem (risco de deadlock)
-            _cacheExpiry = DateTime.MinValue;
             Log($"CONTACT_SAVE_OK | count={contatos.Count}");
         }
 
@@ -114,20 +129,11 @@ namespace WavenVoIP.Services
                 var n = SomenteDigitos(numero);
                 if (string.IsNullOrWhiteSpace(n)) return numero;
 
-                List<Contato> contatos;
-                lock (_cacheLock)
-                {
-                    if (_cache == null || DateTime.Now > _cacheExpiry)
-                    {
-                        _cache = Carregar();
-                        _cacheExpiry = DateTime.Now.AddSeconds(300);
-                    }
-                    contatos = _cache;
-                }
+                var indice = ObterIndice();
 
                 // Build normalized variants: strips 55 prefix and adds/removes 9th digit
                 var nNorm = PhoneNumberNormalizer.NormalizeBrazilPhone(n);
-                var variantes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { n, nNorm };
+                var variantes = new HashSet<string>(StringComparer.Ordinal) { n, nNorm };
                 // Variant without 9th digit (11-digit mobile → 10-digit)
                 if (nNorm.Length == 11 && nNorm[2] == '9')
                     variantes.Add(nNorm.Substring(0, 2) + nNorm.Substring(3));
@@ -135,37 +141,57 @@ namespace WavenVoIP.Services
                 if (nNorm.Length == 10 && nNorm[2] >= '6' && nNorm[2] <= '9')
                     variantes.Add(nNorm.Substring(0, 2) + "9" + nNorm.Substring(2));
 
-                // Exact/normalized match first
-                var contato = contatos.FirstOrDefault(c =>
-                {
-                    var cn = SomenteDigitos(c.Numero);
-                    var cnNorm = PhoneNumberNormalizer.NormalizeBrazilPhone(cn);
-                    return variantes.Contains(cn) || variantes.Contains(cnNorm);
-                });
-                if (contato != null)
-                {
-                    // v2.5.0: sem log por consulta — roda para cada linha a cada refresh do Histórico
-                    // (~30 MB/dia de log, com número e nome em claro).
-                    return contato.Nome;
-                }
+                // Exact/normalized match first — vale o primeiro contato da lista (mesma regra de antes)
+                (int Pos, string Nome)? melhor = null;
+                foreach (var v in variantes)
+                    if (indice.PorNumero.TryGetValue(v, out var achado) && (melhor == null || achado.Pos < melhor.Value.Pos))
+                        melhor = achado;
+                // v2.5.0: sem log por consulta — roda para cada linha a cada refresh do Histórico
+                if (melhor != null) return melhor.Value.Nome;
 
                 // Fallback: last 8 digits suffix match
-                var ultimos8 = n.Length >= 8 ? n.Substring(n.Length - 8) : n;
-                if (ultimos8.Length >= 8)
-                    contato = contatos.FirstOrDefault(c =>
-                    {
-                        var cn = SomenteDigitos(c.Numero);
-                        return cn.EndsWith(ultimos8, StringComparison.OrdinalIgnoreCase);
-                    });
-
-                if (contato != null)
-                {
-                    return contato.Nome;
-                }
+                if (n.Length >= 8 && indice.PorFinal8.TryGetValue(n.Substring(n.Length - 8), out var porFinal))
+                    return porFinal.Nome;
 
                 return numero;
             }
             catch { return numero; }
+        }
+
+        private static IndiceNomes CriarIndice(List<Contato> contatos)
+        {
+            var ind = new IndiceNomes();
+            for (int i = 0; i < contatos.Count; i++)
+            {
+                var c = contatos[i];
+                if (c == null) continue;
+                var cn = SomenteDigitos(c.Numero);
+                ind.PorNumero.TryAdd(cn, (i, c.Nome));
+                ind.PorNumero.TryAdd(PhoneNumberNormalizer.NormalizeBrazilPhone(cn), (i, c.Nome));
+                if (cn.Length >= 8) ind.PorFinal8.TryAdd(cn.Substring(cn.Length - 8), (i, c.Nome));
+            }
+            return ind;
+        }
+
+        // Nunca espera uma sincronização terminar se já existe um índice (mesmo vencido).
+        private static IndiceNomes ObterIndice()
+        {
+            var atual = _indice;
+            if (atual != null && DateTime.Now <= atual.Expira) return atual;
+            var pegou = false;
+            try
+            {
+                if (atual != null)
+                {
+                    System.Threading.Monitor.TryEnter(_ioLock, ref pegou);
+                    if (!pegou) return atual;
+                }
+                else System.Threading.Monitor.Enter(_ioLock, ref pegou);
+                var novo = CriarIndice(Carregar());
+                _indice = novo;
+                return novo;
+            }
+            finally { if (pegou) System.Threading.Monitor.Exit(_ioLock); }
         }
 
         public static bool ExisteNumero(string numero)
@@ -239,6 +265,19 @@ namespace WavenVoIP.Services
             var contatos = Carregar();
             contatos.RemoveAll(c => c.FonteGoogle);
 
+            // v2.6.5 — desempenho: antes, para cada contato do Google (~10 mil) percorria todos os
+            // contatos locais normalizando os números e relia o arquivo de exclusões — segurava o
+            // arquivo de contatos por segundos a cada ciclo. Mesmas regras, com índices.
+            var locaisPorNumero = new Dictionary<string, Contato>(StringComparer.Ordinal);
+            var idsGoogleDeLocais = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var c in contatos)
+            {
+                if (c.FonteGoogle) continue;
+                locaisPorNumero.TryAdd(PhoneNumberNormalizer.NormalizeBrazilPhone(SomenteDigitos(c.Numero)), c);
+                if (c.GoogleContactId != null) idsGoogleDeLocais.Add(c.GoogleContactId);
+            }
+            var estaSuprimido = ContactTombstoneService.CriarVerificador();
+
             var adicionados = 0;
             foreach (var g in contatosGoogle ?? Enumerable.Empty<Contato>())
             {
@@ -253,17 +292,19 @@ namespace WavenVoIP.Services
                 // Já existe contato local/da empresa (não Google) com o mesmo número: os dois são o
                 // mesmo contato. Vale o nome alterado por último (ver ContatoSyncCoordinator); o
                 // contato do Google não é duplicado na lista.
-                var localMesmoNumero = contatos.FirstOrDefault(c => !c.FonteGoogle &&
-                    PhoneNumberNormalizer.NormalizeBrazilPhone(SomenteDigitos(c.Numero)) == numero);
-                if (localMesmoNumero != null)
+                if (locaisPorNumero.TryGetValue(numero, out var localMesmoNumero))
                 {
                     if (!localMesmoNumero.EhRamalIssabel)
+                    {
                         ContatoSyncCoordinator.Reconciliar(localMesmoNumero, g, Log);
+                        // Reconciliar pode vincular o GoogleContactId ao contato local
+                        if (localMesmoNumero.GoogleContactId != null) idsGoogleDeLocais.Add(localMesmoNumero.GoogleContactId);
+                    }
                     continue;
                 }
 
                 // Se está na lista de suprimidos (tombstone), não reimportar
-                if (ContactTombstoneService.EstaSuprimido(g.GoogleContactId, numero))
+                if (estaSuprimido(g.GoogleContactId, numero))
                 {
                     LogHelper.Info($"GOOGLE_SYNC_SUPPRESSED_BY_TOMBSTONE | googleId={g.GoogleContactId} numero={numero} nome={g.Nome}");
                     continue;
@@ -272,7 +313,7 @@ namespace WavenVoIP.Services
                 // Se existe contato não-Google vinculado ao mesmo GoogleContactId (foi convertido para empresa),
                 // não sobrescrever com dados antigos do Google
                 if (!string.IsNullOrWhiteSpace(g.GoogleContactId) &&
-                    contatos.Any(c => !c.FonteGoogle && c.GoogleContactId == g.GoogleContactId))
+                    idsGoogleDeLocais.Contains(g.GoogleContactId))
                 {
                     LogHelper.Info($"GOOGLE_CONTACT_NOT_OVERWRITING_SHARED | googleId={g.GoogleContactId} nome={g.Nome}");
                     continue;
@@ -452,9 +493,9 @@ namespace WavenVoIP.Services
                         .ThenByDescending(c => !c.FonteGoogle)
                         .ThenBy(c => c.Nome)
                         .ToList();
-                    // Salvar já vence o cache (_cacheExpiry). Não pegar _cacheLock aqui: esta função
-                    // roda com _ioLock na mão (ComArquivoTravado) e quem resolve nomes faz o caminho
-                    // inverso (_cacheLock → _ioLock) — as sincronizações travavam para sempre.
+                    // Salvar já refaz o índice de nomes. Não pegar outro lock aqui: esta função
+                    // roda com _ioLock na mão (ComArquivoTravado); inverter a ordem de locks já travou
+                    // as sincronizações para sempre (v2.5.0).
                     Salvar(ordenado);
                     return (ordenado, removidos);
                 }

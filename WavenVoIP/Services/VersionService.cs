@@ -1,18 +1,25 @@
-using System;
+﻿using System;
 
 namespace WavenVoIP.Services
 {
     public static class VersionService
     {
-        public const string Versao  = "2.6.4";
+        public const string Versao  = "2.6.5";
         public const string NomeApp = "WavenVoIP";
 
-        public static readonly DateTime DataBuild = new DateTime(2026, 12, 16);
+        public static readonly DateTime DataBuild = new DateTime(2026, 12, 22);
 
         public static string VersaoCompleta => $"{NomeApp} v{Versao}";
         public static string VersaoComData  => $"{NomeApp} v{Versao}  •  build {DataBuild:dd/MM/yyyy}";
 
         public static string Changelog =>
+            "v2.6.5 — Desempenho e WhatsApp com mensagem de texto (22/12/2026)\n" +
+            "• [PERF] Sync do Google ~8x mais rápido (2,5 s → 0,3 s com 10 mil contatos) e sem segurar o arquivo de contatos: acabam os travamentos periódicos da tela a cada ~75 s\n" +
+            "• [PERF] Nome dos contatos (histórico, chamadas, painel de ramais) por índice: consulta instantânea, sem reler o arquivo nem esperar sincronizações\n" +
+            "• [PERF] Início automático com o Windows: o ramal registra assim que a rede responde (antes esperava sempre 8 s)\n" +
+            "• [FIX] Edições recusadas de vez pela Waven API (409/404) não são mais reenviadas a cada minuto\n" +
+            "• [NEW] WhatsApp: mensagem de texto editável com o nome do operador; fora da janela de 24 h avisa e oferece o template aprovado, sem envio automático\n" +
+            "\n" +
             "v2.6.4 — Favoritos globais definidos pelo ramal 100 (16/12/2026)\n" +
             "• [NEW] Favoritos globais: o ramal administrador (100) adiciona, remove e reorganiza; vale para todos os ramais em poucos segundos, sem reiniciar\n" +
             "• [NEW] Selo \"Global\" na lista de favoritos; os demais ramais continuam com seus favoritos pessoais, que nao alteram os globais\n" +

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -32,7 +32,7 @@ namespace WavenVoIP.Services
     /// </summary>
     internal static class LogHelper
     {
-        private static readonly string _logDir = Path.Combine(
+        private static string _logDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WavenVoIP", "Logs");
 
@@ -114,6 +114,8 @@ namespace WavenVoIP.Services
         }
 
         internal static string LogDir => _logDir;
+        // v2.6.5 — testes de desempenho: grava em pasta temporária, nunca nos logs reais.
+        internal static void UsarPastaParaTestes(string pasta) => _logDir = pasta;
 
         // Usado pela telemetria de diagnóstico (DiagnosticTelemetryService) para monitorar
         // se o produtor está ultrapassando o consumidor (ver comentário sobre _queue acima

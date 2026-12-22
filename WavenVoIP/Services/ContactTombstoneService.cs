@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -51,6 +51,21 @@ namespace WavenVoIP.Services
                 (!string.IsNullOrWhiteSpace(numeroNormalizado) &&
                  !string.IsNullOrWhiteSpace(t.NumeroNormalizado) &&
                  string.Equals(t.NumeroNormalizado, numeroNormalizado, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        // v2.6.5 — desempenho: o sync do Google consultava EstaSuprimido para cada contato
+        // (~10 mil), relendo e interpretando este arquivo a cada consulta. Carrega uma vez.
+        public static Func<string?, string?, bool> CriarVerificador()
+        {
+            var lista = Carregar();
+            if (lista.Count == 0) return (_, _) => false;
+            var ids = new HashSet<string>(lista.Where(t => !string.IsNullOrWhiteSpace(t.GoogleContactId))
+                .Select(t => t.GoogleContactId!), StringComparer.OrdinalIgnoreCase);
+            var nums = new HashSet<string>(lista.Where(t => !string.IsNullOrWhiteSpace(t.NumeroNormalizado))
+                .Select(t => t.NumeroNormalizado!), StringComparer.OrdinalIgnoreCase);
+            return (googleId, numero) =>
+                (!string.IsNullOrWhiteSpace(googleId) && ids.Contains(googleId)) ||
+                (!string.IsNullOrWhiteSpace(numero) && nums.Contains(numero));
         }
 
         public static bool EstaSuprimidoPorWavenApiId(string wavenApiId)

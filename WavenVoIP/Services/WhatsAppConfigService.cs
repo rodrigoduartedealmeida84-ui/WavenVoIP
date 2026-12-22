@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text.Json;
 using WavenVoIP.Models;
@@ -7,10 +7,13 @@ namespace WavenVoIP.Services
 {
     public static class WhatsAppConfigService
     {
-        private static readonly string _path = Path.Combine(
+        private static string _path = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WavenVoIP",
             "whatsapp_config.json");
+
+        // v2.6.5 — testes: pasta temporária, nunca a configuração/os envios reais.
+        internal static void UsarPastaParaTestes(string pasta) => _path = Path.Combine(pasta, "whatsapp_config.json");
 
         public static WhatsAppConfig Carregar()
         {

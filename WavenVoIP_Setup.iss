@@ -1,9 +1,9 @@
-; WavenVoIP Setup — Inno Setup 6
+﻿; WavenVoIP Setup — Inno Setup 6
 ; Instala em %LOCALAPPDATA%\WavenVoIP\App\ sem privilégios de administrador
 ; NUNCA toca em %APPDATA%\WavenVoIP\ (configs do usuário)
 
 #define AppName        "WavenVoIP"
-#define AppVersion     "2.6.4"
+#define AppVersion     "2.6.5"
 #define AppPublisher   "Almeida Gás"
 #define AppURL         "https://almeidagas.com/waven/"
 #define AppExeName     "WavenVoIP.exe"

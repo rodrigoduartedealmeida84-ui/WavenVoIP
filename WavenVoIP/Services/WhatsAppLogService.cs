@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -9,10 +9,13 @@ namespace WavenVoIP.Services
 {
     public static class WhatsAppLogService
     {
-        private static readonly string _path = Path.Combine(
+        private static string _path = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WavenVoIP",
             "whatsapp_envios.json");
+
+        // v2.6.5 — testes: pasta temporária, nunca a configuração/os envios reais.
+        internal static void UsarPastaParaTestes(string pasta) => _path = Path.Combine(pasta, "whatsapp_envios.json");
 
         public static List<WhatsAppEnvioLog> Carregar()
         {

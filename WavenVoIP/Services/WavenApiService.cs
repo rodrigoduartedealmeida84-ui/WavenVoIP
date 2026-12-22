@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -144,33 +144,42 @@ namespace WavenVoIP.Services
 
         public static async Task<bool> AtualizarContatoAsync(
             string id, string nome, string? empresa, string? observacao, string ramal, DateTime atualizadoEm)
+            => (await AtualizarContatoComStatusAsync(id, nome, empresa, observacao, ramal, atualizadoEm).ConfigureAwait(false)) is >= 200 and < 300;
+
+        // v2.6.5 — devolve o código HTTP (null = sem rede/erro de envio) para a fila offline saber
+        // quando a API recusou de vez (ex.: 409 "servidor vence", 404 contato excluído).
+        public static async Task<int?> AtualizarContatoComStatusAsync(
+            string id, string nome, string? empresa, string? observacao, string ramal, DateTime atualizadoEm)
         {
             var (url, token) = ObterConfig();
-            if (string.IsNullOrWhiteSpace(url)) return false;
+            if (string.IsNullOrWhiteSpace(url)) return null;
 
             var body = new { nome, empresa, observacao, atualizadoPor = ramal, atualizadoEm };
             try
             {
                 using var req = CriarRequest(HttpMethod.Put, $"{url}/api/contacts/{id}", token, body);
                 using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-                return resp.IsSuccessStatusCode;
+                return (int)resp.StatusCode;
             }
-            catch { return false; }
+            catch { return null; }
         }
 
         public static async Task<bool> ExcluirContatoAsync(string id, string ramal)
+            => (await ExcluirContatoComStatusAsync(id, ramal).ConfigureAwait(false)) is >= 200 and < 300;
+
+        public static async Task<int?> ExcluirContatoComStatusAsync(string id, string ramal)
         {
             var (url, token) = ObterConfig();
-            if (string.IsNullOrWhiteSpace(url)) return false;
+            if (string.IsNullOrWhiteSpace(url)) return null;
 
             var body = new { excluidoPor = ramal };
             try
             {
                 using var req = CriarRequest(HttpMethod.Delete, $"{url}/api/contacts/{id}", token, body);
                 using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-                return resp.IsSuccessStatusCode;
+                return (int)resp.StatusCode;
             }
-            catch { return false; }
+            catch { return null; }
         }
 
         // ── Favoritos ─────────────────────────────────────────────────────────

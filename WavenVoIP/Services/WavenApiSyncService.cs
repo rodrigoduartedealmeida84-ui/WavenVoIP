@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -723,13 +723,14 @@ namespace WavenVoIP.Services
                         var p = JsonSerializer.Deserialize<UpdateOpPayload>(op.Payload, _payloadOpts);
                         if (p != null && string.IsNullOrWhiteSpace(p.Nome)) return true;   // operação antiga sem nome: descarta
                         if (p == null) return true;
-                        return await WavenApiService.AtualizarContatoAsync(
+                        var st = await WavenApiService.AtualizarContatoComStatusAsync(
                             op.ContactId, p.Nome, empresa: p.Empresa, observacao: p.Observacao,
                             ramal: op.Ramal ?? "", atualizadoEm: p.AtualizadoEm).ConfigureAwait(false);
+                        return ResultadoOp(op, st);
                     }
 
                     case "DELETE" when op.ContactId != null:
-                        return await WavenApiService.ExcluirContatoAsync(op.ContactId, op.Ramal ?? "").ConfigureAwait(false);
+                        return ResultadoOp(op, await WavenApiService.ExcluirContatoComStatusAsync(op.ContactId, op.Ramal ?? "").ConfigureAwait(false));
 
                     case "FAVORITE_ADD" when op.ContactId != null:
                     {
@@ -753,6 +754,22 @@ namespace WavenVoIP.Services
                 }
             }
             catch { return false; }
+        }
+
+        // v2.6.5 — havia edições de novembro reenviadas a cada minuto: a API respondia 409
+        // ("versão do servidor é mais recente — servidor vence") ou 404, recusas definitivas, e a
+        // operação pendente ainda impedia o contato local de receber a versão do servidor.
+        // Recusa definitiva = sai da fila (com registro); rede/5xx/401/403/429 continuam tentando
+        // (403 pode ser chave de administrador mal configurada: não descarta a edição do 100).
+        internal static bool ResultadoOp(WavenApiOfflineOp op, int? status)
+        {
+            if (status is >= 200 and < 300) return true;
+            if (status is 400 or 404 or 409 or 410 or 422)
+            {
+                Log($"API_OFFLINE_OP_RECUSADA_DESCARTADA | op={op.Op} id={op.ContactId} http={status}");
+                return true;
+            }
+            return false;
         }
 
         // ── Persistência do estado ────────────────────────────────────────────

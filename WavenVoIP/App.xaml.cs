@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -306,12 +306,10 @@ public partial class App : Application
             if (autostart)
             {
                 // Quando iniciado com Windows, a rede pode ainda nao estar pronta.
-                // Aguardamos 8s antes de tentar registrar; o reconnect timer cobre retentativas.
-                LogHelper.Info("AUTOSTART_REGISTER_DELAYED | aguardando 8s para rede estar disponivel");
-                _ = Task.Delay(TimeSpan.FromSeconds(8)).ContinueWith(_ =>
-                {
-                    try { Dispatcher.Invoke(() => sip.Registrar()); } catch { }
-                }, System.Threading.Tasks.TaskContinuationOptions.None);
+                // v2.6.5 — antes esperava SEMPRE 8 s (o ramal ficava 8 s sem registro mesmo com a
+                // rede pronta). Agora registra assim que a rede responde, com teto de 8 s.
+                LogHelper.Info("AUTOSTART_REGISTER_DELAYED | aguardando rede (maximo 8s)");
+                _ = AguardarRedeERegistrarAsync(sip, config);
             }
             else
             {
@@ -355,6 +353,41 @@ public partial class App : Application
         var setup = new SetupWindow();
         MainWindow = setup;
         setup.Show();
+    }
+
+    // v2.6.5 — autostart: espera a rede de verdade (conexão com o servidor da Waven API, que é o
+    // mesmo do PABX) em vez de um atraso fixo. Sem Waven API configurada mantém os 8 s de antes.
+    private async Task AguardarRedeERegistrarAsync(SipService sip, SipConfig config)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var limite = TimeSpan.FromSeconds(8);
+        string? host = null; var porta = 443;
+        if (config.UsarWavenApi && Uri.TryCreate(config.WavenApiUrl, UriKind.Absolute, out var u)) { host = u.Host; porta = u.Port; }
+        var pronta = false;
+        if (host != null)
+        {
+            while (!pronta && sw.Elapsed < limite)
+            {
+                pronta = await RedeProntaAsync(host, porta).ConfigureAwait(false);
+                if (!pronta) await Task.Delay(500).ConfigureAwait(false);
+            }
+        }
+        else await Task.Delay(limite).ConfigureAwait(false);
+        LogHelper.Info($"AUTOSTART_REGISTER_GO | rede_pronta={pronta} espera_ms={sw.ElapsedMilliseconds}");
+        try { await Dispatcher.InvokeAsync(() => sip.Registrar()); } catch { }
+    }
+
+    internal static async Task<bool> RedeProntaAsync(string host, int porta)
+    {
+        if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return false;
+        try
+        {
+            using var tcp = new System.Net.Sockets.TcpClient();
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+            await tcp.ConnectAsync(host, porta, cts.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch { return false; }
     }
 
     // Confere a entrada "WavenVoIP" no Run key do Windows: se apontar para um executável

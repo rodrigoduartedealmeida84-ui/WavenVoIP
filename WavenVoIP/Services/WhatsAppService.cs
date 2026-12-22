@@ -205,6 +205,107 @@ namespace WavenVoIP.Services
             return resultado;
         }
 
+        // ── v2.6.5 — mensagem de texto simples (API oficial, dentro da janela de 24 h) ──────────
+
+        public const string MensagemPadrao = "Olá! Aqui é {nome_operador}, da Almeida Gás. Em que posso ajudar?";
+
+        /// <summary>Nome do operador logado (nome do usuário configurado no ramal).</summary>
+        public static string NomeOperadorLogado(SipConfig? cfg)
+        {
+            if (cfg == null) return string.Empty;
+            foreach (var n in new[] { cfg.NomeUsuario, cfg.DisplayName, cfg.RamalNome })
+                if (!string.IsNullOrWhiteSpace(n)) return n.Trim();
+            return string.Empty;
+        }
+
+        public static string MontarMensagemPadrao(string? nomeOperador)
+            => string.IsNullOrWhiteSpace(nomeOperador)
+                ? MensagemPadrao.Replace("{nome_operador}, da", "a equipe da")
+                : MensagemPadrao.Replace("{nome_operador}", nomeOperador.Trim());
+
+        // Fora da janela de atendimento a Meta recusa texto livre (erro 131047 "Re-engagement
+        // message"); o Waven Chat repassa o erro no corpo da resposta.
+        public static bool EhRestricaoJanela24h(int httpStatus, string? resposta)
+        {
+            if (string.IsNullOrWhiteSpace(resposta)) return false;
+            var r = resposta.ToLowerInvariant();
+            if (r.Contains("131047") || r.Contains("re-engagement") || r.Contains("reengagement")) return true;
+            // Frases genéricas só valem em erro: uma resposta de sucesso pode ecoar o texto enviado
+            // (ex.: "entregamos em 24 horas") e não pode virar "fora da janela".
+            if (httpStatus is >= 200 and < 300) return false;
+            return r.Contains("24 hour") || r.Contains("24-hour") || r.Contains("24 horas") || r.Contains("24h") ||
+                   r.Contains("customer service window") || r.Contains("janela de atendimento") || r.Contains("janela de 24");
+        }
+
+        /// <summary>
+        /// Envia mensagem de texto pela API oficial (Waven Chat). Não envia template sozinho:
+        /// fora da janela de 24 h devolve ForaDaJanela24h=true e a tela oferece o template.
+        /// </summary>
+        public static async Task<WhatsAppResultado> EnviarTextoAsync(
+            string telefone, string mensagem, string tipoEvento = "manual", string? externalKey = null)
+        {
+            var config = WhatsAppConfigService.Carregar();
+            var resultado = new WhatsAppResultado();
+            var numeroNormalizado = NormalizarTelefoneParaEnvio(telefone);
+            resultado.NumeroNormalizado = numeroNormalizado;
+            externalKey ??= GerarExternalKey(tipoEvento);
+            resultado.ExternalKey = externalKey;
+            mensagem = (mensagem ?? string.Empty).Trim();
+
+            if (!DestinoValido(numeroNormalizado))
+            {
+                resultado.Debug = $"Número inválido para WhatsApp ({numeroNormalizado}). Use DDD + número.";
+                LogHelper.WhatsApp($"WABA_INVALID_PHONE | numero_original={telefone} normalizado={numeroNormalizado}");
+                return resultado;
+            }
+            if (mensagem.Length == 0) { resultado.Debug = "Escreva a mensagem antes de enviar."; return resultado; }
+            if (string.IsNullOrWhiteSpace(config.ApiUrl)) { resultado.Debug = "Configure a URL da API do WhatsApp em Configurações."; return resultado; }
+            if (string.IsNullOrWhiteSpace(config.BearerToken)) { resultado.Debug = "Configure o Bearer Token do canal em Configurações."; return resultado; }
+
+            var endpoint = config.ApiUrl.TrimEnd('/');
+            LogHelper.WhatsApp($"WABA_TEXT_SEND_START | numero={numeroNormalizado} caracteres={mensagem.Length} endpoint={endpoint} token={Mascarar(config.BearerToken)}");
+            var payload = new { number = numeroNormalizado, body = mensagem, externalKey };
+            try
+            {
+                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+                client.DefaultRequestHeaders.Authorization =
+                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", config.BearerToken);
+                var content  = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+                var response = await client.PostAsync(endpoint, content);
+                resultado.HttpStatusCode  = (int)response.StatusCode;
+                resultado.RespostaBruta   = await response.Content.ReadAsStringAsync();
+                resultado.ForaDaJanela24h = EhRestricaoJanela24h(resultado.HttpStatusCode, resultado.RespostaBruta);
+                resultado.Sucesso         = response.IsSuccessStatusCode && !resultado.ForaDaJanela24h;
+                resultado.Debug           = $"POST {endpoint}\nNúmero: {numeroNormalizado}\nHTTP: {resultado.HttpStatusCode}";
+                LogHelper.WhatsApp(resultado.Sucesso
+                    ? $"WABA_TEXT_SEND_SUCCESS | numero={numeroNormalizado} http={resultado.HttpStatusCode}"
+                    : $"WABA_TEXT_SEND_FAIL | numero={numeroNormalizado} http={resultado.HttpStatusCode} fora_janela_24h={resultado.ForaDaJanela24h} resposta={resultado.RespostaBruta}");
+            }
+            catch (TaskCanceledException)
+            {
+                resultado.Debug = "API indisponível (timeout).";
+                LogHelper.WhatsApp($"WABA_TEXT_SEND_FAIL | numero={numeroNormalizado} timeout=true");
+            }
+            catch (Exception ex)
+            {
+                resultado.Debug = ex.Message;
+                LogHelper.WhatsApp($"WABA_TEXT_SEND_FAIL | numero={numeroNormalizado} ex={ex.GetType().Name}: {ex.Message}");
+            }
+
+            WhatsAppLogService.Registrar(new WhatsAppEnvioLog
+            {
+                TipoEvento     = tipoEvento,
+                ExternalKey    = externalKey,
+                Numero         = numeroNormalizado,
+                Mensagem       = mensagem,
+                HttpStatusCode = resultado.HttpStatusCode,
+                RespostaApi    = resultado.RespostaBruta,
+                Debug          = resultado.Debug,
+                DataHora       = DateTime.Now
+            });
+            return resultado;
+        }
+
         /// <summary>
         /// Mantido para compatibilidade com telas de configuração e teste.
         /// Ignora o parâmetro mensagem e usa o template WABA atendimento.

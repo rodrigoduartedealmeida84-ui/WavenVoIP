@@ -17,6 +17,13 @@ namespace WavenVoIP.Views
             _tipoEvento    = tipoEvento;
             _numeroOriginal = numero;
 
+            // v2.6.5 — mensagem de texto pronta (nome do operador logado), totalmente editável
+            txtMensagem.Text = string.IsNullOrWhiteSpace(mensagemPadrao)
+                ? WhatsAppService.MontarMensagemPadrao(WhatsAppService.NomeOperadorLogado(SipConfig.CarregarSalva()))
+                : mensagemPadrao;
+            txtMensagem.TextChanged += (_, _) => btnEnviar.IsEnabled = !string.IsNullOrWhiteSpace(txtMensagem.Text);
+            Loaded += (_, _) => { txtMensagem.Focus(); txtMensagem.CaretIndex = txtMensagem.Text.Length; };
+
             var temNome = !string.IsNullOrWhiteSpace(nome);
 
             if (temNome)
@@ -63,42 +70,38 @@ namespace WavenVoIP.Views
             }
         }
 
+        private string NumeroDestino() => panelNumeroManual.Visibility == Visibility.Visible ? txtNumero.Text : _numeroOriginal;
+
+        // v2.6.5 — um clique envia a mensagem revisada (a própria janela é a confirmação).
         private async void BtnEnviar_Click(object sender, RoutedEventArgs e)
         {
-            var numero = panelNumeroManual.Visibility == Visibility.Visible
-                ? txtNumero.Text
-                : _numeroOriginal;
-
+            if (string.IsNullOrWhiteSpace(txtMensagem.Text)) return;
             btnEnviar.IsEnabled   = false;
-            txtRetorno.Text       = "Enviando template...";
+            panelJanela24h.Visibility = Visibility.Collapsed;
+            txtRetorno.Text       = "Enviando mensagem...";
             txtRetorno.Foreground = (Brush)FindResource("MutedBrush");
-
             try
             {
-                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(numero, _tipoEvento);
-
-                if (resultado.Bloqueado)
-                {
-                    txtRetorno.Text       = resultado.Debug;
-                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(202, 138, 4));
-                    MessageBox.Show(resultado.Debug, "Waven VoIP — Anti-spam");
-                    return;
-                }
-
+                var resultado = await WhatsAppService.EnviarTextoAsync(NumeroDestino(), txtMensagem.Text, _tipoEvento);
                 if (resultado.Sucesso)
                 {
-                    txtRetorno.Text       = $"✔ Template WhatsApp enviado. Aguarde o cliente responder para continuar o atendimento.";
+                    txtRetorno.Text       = "✔ Mensagem enviada pelo WhatsApp.";
                     txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61));
-                    MessageBox.Show(
-                        "Template WhatsApp enviado.\nAguarde o cliente responder para continuar o atendimento.",
-                        "Waven VoIP");
+                    _enviado = true;
+                }
+                else if (resultado.ForaDaJanela24h)
+                {
+                    // Nunca envia o template sozinho: mostra a restrição e deixa o operador decidir.
+                    panelJanela24h.Visibility = Visibility.Visible;
+                    panelJanela24h.UpdateLayout();
+                    panelJanela24h.BringIntoView();
+                    txtRetorno.Text       = "Mensagem não enviada: fora da janela de 24 h do WhatsApp.";
+                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9));
                 }
                 else
                 {
-                    var mensagemErro = ObterMensagemErro(resultado.HttpStatusCode, resultado.Debug);
-                    txtRetorno.Text       = $"✘ {mensagemErro}";
+                    txtRetorno.Text       = $"✘ {ObterMensagemErro(resultado.HttpStatusCode, resultado.Debug)}";
                     txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-                    MessageBox.Show(mensagemErro, "Waven VoIP — Erro no envio");
                 }
             }
             catch (Exception ex)
@@ -108,7 +111,45 @@ namespace WavenVoIP.Views
             }
             finally
             {
-                btnEnviar.IsEnabled = true;
+                btnEnviar.IsEnabled = !_enviado && !string.IsNullOrWhiteSpace(txtMensagem.Text);
+            }
+        }
+
+        private bool _enviado;
+
+        // Template aprovado: só com clique explícito do operador, depois do aviso das 24 h.
+        private async void BtnEnviarTemplate_Click(object sender, RoutedEventArgs e)
+        {
+            btnEnviarTemplate.IsEnabled = false;
+            btnEnviar.IsEnabled = false;
+            txtRetorno.Text       = "Enviando template aprovado...";
+            txtRetorno.Foreground = (Brush)FindResource("MutedBrush");
+            try
+            {
+                var resultado = await WhatsAppService.EnviarTemplateWabaAsync(NumeroDestino(), _tipoEvento);
+                if (resultado.Sucesso)
+                {
+                    panelJanela24h.Visibility = Visibility.Collapsed;
+                    txtRetorno.Text       = "✔ Template enviado. Aguarde o cliente responder para enviar mensagens livres.";
+                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61));
+                    _enviado = true;
+                }
+                else
+                {
+                    txtRetorno.Text       = $"✘ {ObterMensagemErro(resultado.HttpStatusCode, resultado.Debug)}";
+                    txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+                    btnEnviarTemplate.IsEnabled = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                txtRetorno.Text       = $"✘ {ex.Message}";
+                txtRetorno.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+                btnEnviarTemplate.IsEnabled = true;
+            }
+            finally
+            {
+                btnEnviar.IsEnabled = !_enviado && !string.IsNullOrWhiteSpace(txtMensagem.Text);
             }
         }
 
