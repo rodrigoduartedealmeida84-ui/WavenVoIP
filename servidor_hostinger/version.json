@@ -1,7 +1,8 @@
 {
-    "versao": "2.6.6",
-    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.6/WavenVoIP.zip",
-    "sha256": "133300b03e0b7e6e7990aa219185092cbefab46423bef87207b67527dc220a24",
+    "versao": "2.6.7",
+    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.7/WavenVoIP.zip",
+    "sha256": "0baea54259c1e8fbe93807107fdeddb976a3a0de835c7f27cffb9f843acc1ea4",
     "data": "2026-12-22",
-    "notas": "WavenVoIP v2.6.6 - Atualizador mais seguro: se a instalacao falhar, volta exatamente para a versao anterior; sem backup completo a atualizacao e cancelada sem alterar o app. Abrir uma copia antiga do app nao troca mais o inicio automatico do Windows. Demais funcoes iguais a 2.6.5."
+    "obrigatoria": true,
+    "notas": "WavenVoIP v2.6.7 - WhatsApp envia somente o template aprovado pela conexao oficial (texto livre removido); status 'aceito pelo Waven Chat, entrega nao confirmada' com o ticket; protecao contra envio duplicado. Atualizacao obrigatoria: verifica a cada 15 min e ao reconectar, espera o fim da ligacao e reabre so o aplicativo."
 }
