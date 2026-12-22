@@ -4,7 +4,7 @@ namespace WavenVoIP.Services
 {
     public static class VersionService
     {
-        public const string Versao  = "2.6.5";
+        public const string Versao  = "2.6.6";
         public const string NomeApp = "WavenVoIP";
 
         public static readonly DateTime DataBuild = new DateTime(2026, 12, 22);
@@ -13,6 +13,12 @@ namespace WavenVoIP.Services
         public static string VersaoComData  => $"{NomeApp} v{Versao}  •  build {DataBuild:dd/MM/yyyy}";
 
         public static string Changelog =>
+            "v2.6.6 — Atualizador com rollback seguro e uma única cópia no início automático (22/12/2026)\n" +
+            "• [FIX] Atualizador: se a instalação falhar, restaura exatamente a versão que estava instalada (antes podia escolher um backup antigo pela ordem dos nomes das pastas)\n" +
+            "• [FIX] Atualizador: sem backup completo da versão atual a atualização é cancelada antes de alterar o app; a limpeza de backups nunca apaga o recém-criado nem backups manuais\n" +
+            "• [FIX] Abrir uma cópia antiga do app (ex.: outro atalho) com o app já aberto não troca mais o início automático; o Windows só passa a iniciar outra cópia se ela for mais nova\n" +
+            "• [FIX] Instalador: \"Preservar configurações\" vem marcado por padrão, para atualizar sem pedir novo cadastro\n" +
+            "\n" +
             "v2.6.5 — Desempenho e WhatsApp com mensagem de texto (22/12/2026)\n" +
             "• [PERF] Sync do Google ~8x mais rápido (2,5 s → 0,3 s com 10 mil contatos) e sem segurar o arquivo de contatos: acabam os travamentos periódicos da tela a cada ~75 s\n" +
             "• [PERF] Nome dos contatos (histórico, chamadas, painel de ramais) por índice: consulta instantânea, sem reler o arquivo nem esperar sincronizações\n" +

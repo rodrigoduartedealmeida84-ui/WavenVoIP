@@ -12,14 +12,17 @@
     <Optimize>true</Optimize>
     <!-- Assembly identity & version info -->
     <AssemblyTitle>WavenUpdater</AssemblyTitle>
-    <AssemblyVersion>1.2.0.0</AssemblyVersion>
-    <FileVersion>1.2.0.0</FileVersion>
+    <AssemblyVersion>1.3.0.0</AssemblyVersion>
+    <FileVersion>1.3.0.0</FileVersion>
     <Company>Almeida Gás</Company>
     <Product>WavenVoIP</Product>
     <Copyright>Copyright © 2026 Almeida Gás</Copyright>
     <AssemblyDescription>Atualizador automático do WavenVoIP</AssemblyDescription>
     <NeutralLanguage>pt-BR</NeutralLanguage>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="WavenUpdater.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\wavenvoip.ico">

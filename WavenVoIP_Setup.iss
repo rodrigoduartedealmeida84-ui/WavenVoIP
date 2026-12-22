@@ -3,7 +3,7 @@
 ; NUNCA toca em %APPDATA%\WavenVoIP\ (configs do usuário)
 
 #define AppName        "WavenVoIP"
-#define AppVersion     "2.6.5"
+#define AppVersion     "2.6.6"
 #define AppPublisher   "Almeida Gás"
 #define AppURL         "https://almeidagas.com/waven/"
 #define AppExeName     "WavenVoIP.exe"
@@ -62,7 +62,7 @@ brazilianportuguese.DownloadingDotNet=Baixando .NET 8 Desktop Runtime (~55 MB)..
 [Tasks]
 Name: "desktopicon";    Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
 Name: "startmenuicon";  Description: "Criar atalho no Menu Iniciar";     GroupDescription: "Atalhos:"
-Name: "preserveconfig"; Description: "Preservar configurações de usuário existentes (manter login, ramal e senha atuais)"; GroupDescription: "Opções de instalação:"; Flags: unchecked
+Name: "preserveconfig"; Description: "Preservar configurações de usuário existentes (manter login, ramal e senha atuais)"; GroupDescription: "Opções de instalação:"
 
 [Files]
 ; Executáveis

@@ -116,8 +116,6 @@ public partial class App : Application
 
         try { LogHelper.Info($"APP_WORKING_DIRECTORY | {Environment.CurrentDirectory}"); } catch { }
         try { LogHelper.Info($"APP_EXECUTABLE_PATH | {Environment.ProcessPath ?? AppDomain.CurrentDomain.BaseDirectory}"); } catch { }
-        try { VerificarAutoStart(); } catch (Exception ex) { LogCrash("AUTOSTART_PATH_CHECK_ERROR", "Falha ao verificar entrada de autostart", ex); }
-
         const string mutexName = "WavenVoIP_SingleInstance_v79";
         const string eventName = "WavenVoIP_ActivateEvent_v79";
         const string demoEventName = "WavenVoIP_DemoNaoAtendida_v79";
@@ -140,6 +138,11 @@ public partial class App : Application
             Current.Shutdown();
             return;
         }
+
+        // v2.6.6 — só a instância principal confere o autostart. Antes rodava ANTES do mutex:
+        // abrir uma cópia antiga (ex.: atalho do Menu Iniciar para outra pasta) com o app já
+        // aberto reapontava o Run key para a cópia antiga e só então saía como 2ª instância.
+        try { VerificarAutoStart(); } catch (Exception ex) { LogCrash("AUTOSTART_PATH_CHECK_ERROR", "Falha ao verificar entrada de autostart", ex); }
 
         // Cria evento nomeado e monitora sinais de segunda instância
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
@@ -461,6 +464,11 @@ public partial class App : Application
             {
                 LogHelper.Info($"AUTOSTART_REGISTRY_ENTRY_VALID | caminho={caminhoRegistrado}");
             }
+            else if (!DeveReapontarAutoStart(caminhoRegistrado, exeAtual, out var motivo))
+            {
+                // v2.6.6 — outra cópia válida, de versão igual ou mais nova, continua sendo a do autostart.
+                LogHelper.Info($"AUTOSTART_REGISTRY_ENTRY_KEPT | registrado={caminhoRegistrado} atual={exeAtual} motivo={motivo}");
+            }
             else
             {
                 LogHelper.Warn($"AUTOSTART_REGISTRY_ENTRY_INVALID | registrado={caminhoRegistrado} existe={arquivoRegistradoExiste} atual={exeAtual}");
@@ -552,6 +560,32 @@ public partial class App : Application
     // dos formatos: "caminho com espaços" /autostart | "caminho sem espacos" | caminho /autostart | caminho.
     // Faz o parse pelo par de aspas em vez de Trim+Split, que corrompia o caminho (deixava
     // uma aspa colada no final) sempre que o valor tinha aspas E o sufixo " /autostart".
+    /// <summary>v2.6.6 — o Run key só passa para o executável atual se o registrado não existir
+    /// ou for de versão MAIS ANTIGA. Uma cópia igual ou mais nova em outra pasta é mantida,
+    /// para que uma instalação antiga nunca tome o lugar da atual (nem haja troca alternada).</summary>
+    internal static bool DeveReapontarAutoStart(string? caminhoRegistrado, string exeAtual, out string motivo)
+    {
+        if (string.IsNullOrWhiteSpace(caminhoRegistrado) || !File.Exists(caminhoRegistrado)) { motivo = "registrado_inexistente"; return true; }
+        if (string.Equals(caminhoRegistrado, exeAtual, StringComparison.OrdinalIgnoreCase)) { motivo = "mesmo_caminho"; return true; }
+        var vReg = LerVersaoExe(caminhoRegistrado);
+        var vAtual = LerVersaoExe(exeAtual);
+        if (vReg == null || vAtual == null) { motivo = "versao_desconhecida"; return false; }
+        if (vReg < vAtual) { motivo = $"registrado_mais_antigo {vReg}<{vAtual}"; return true; }
+        motivo = $"registrado_igual_ou_mais_novo {vReg}>={vAtual}";
+        return false;
+    }
+
+    private static Version? LerVersaoExe(string caminho)
+    {
+        try
+        {
+            var fv = System.Diagnostics.FileVersionInfo.GetVersionInfo(caminho);
+            var txt = (fv.ProductVersion ?? fv.FileVersion ?? "").Split('+', ' ')[0];
+            return Version.TryParse(txt, out var v) ? v : null;
+        }
+        catch { return null; }
+    }
+
     private static string ExtrairCaminhoAutoStart(string valorRegistrado)
     {
         var v = valorRegistrado.Trim();

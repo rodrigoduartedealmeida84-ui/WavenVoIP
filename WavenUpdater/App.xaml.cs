@@ -77,7 +77,8 @@ public partial class App : Application
             NewVersion = Get("--ver"),
             OldVersion = Get("--oldver"),
             AppDir     = Get("--app-dir"),
-            ExeName    = Get("--exe")
+            ExeName    = Get("--exe"),
+            BackupDir  = Get("--backup-dir")
         };
 
         AppLog("OPTS", $"pid={opts.MainPid} zip={opts.ZipUrl} ver={opts.NewVersion} oldver={opts.OldVersion} app-dir={opts.AppDir} exe={opts.ExeName}");

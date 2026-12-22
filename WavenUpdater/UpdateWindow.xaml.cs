@@ -21,6 +21,8 @@ public partial class UpdateWindow : Window
     private readonly UpdateOptions _opts;
     private readonly string        _logPath;
     private readonly string        _backupDir;
+    // v2.6.6 — backup criado NESTA execução; o rollback usa só ele (nunca "o mais novo pelo nome").
+    private string?                _backupDestaExecucao;
     private bool                   _updateDone;
     private bool                   _allowClose;
     private readonly CancellationTokenSource _cts = new();
@@ -33,7 +35,9 @@ public partial class UpdateWindow : Window
         InitializeComponent();
         _opts      = opts;
         _logPath   = Path.Combine(LocalAppData, "WavenVoIP", "Logs", "update.log");
-        _backupDir = Path.Combine(LocalAppData, "WavenVoIP", "Backup");
+        _backupDir = string.IsNullOrWhiteSpace(opts.BackupDir)
+            ? Path.Combine(LocalAppData, "WavenVoIP", "Backup")
+            : opts.BackupDir;
 
         if (!string.IsNullOrWhiteSpace(opts.OldVersion) && !string.IsNullOrWhiteSpace(opts.NewVersion))
             txtVersion.Text = $"v{opts.OldVersion} → v{opts.NewVersion}";
@@ -344,16 +348,17 @@ public partial class UpdateWindow : Window
 
     // ── Step 4: backup ───────────────────────────────────────────────────────
 
+    // v2.6.6 — o backup passou a ser obrigatório: sem cópia completa da versão atual não há
+    // como voltar atrás, então a atualização é abortada ANTES de tocar na pasta do app.
     private void BackupCurrentApp(string srcDir)
     {
+        if (!Directory.Exists(srcDir))
+            throw new DirectoryNotFoundException($"Pasta do app não encontrada: {srcDir}");
+
+        var dest = NovoCaminhoBackup(_backupDir, DateTime.Now);
         try
         {
-            if (!Directory.Exists(srcDir)) return;
-
-            var ts   = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            var dest = Path.Combine(_backupDir, $"backup_{ts}");
             Directory.CreateDirectory(dest);
-
             foreach (var file in Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories))
             {
                 var rel      = Path.GetRelativePath(srcDir, file);
@@ -361,25 +366,73 @@ public partial class UpdateWindow : Window
                 Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
                 File.Copy(file, destFile, overwrite: true);
             }
-
-            Log("BACKUP_OK", dest);
-            PruneOldBackups(_backupDir, keep: 3);
+            var exeName = string.IsNullOrWhiteSpace(_opts.ExeName) ? "WavenVoIP.exe" : _opts.ExeName;
+            File.WriteAllText(Path.Combine(dest, ArquivoInfoBackup),
+                $"versao={_opts.OldVersion}\napp_dir={srcDir}\nexe={exeName}\ncriado={DateTime.Now:o}\n", Encoding.UTF8);
         }
         catch (Exception ex)
         {
-            Log("BACKUP_WARN", $"Backup falhou (não crítico): {ex.Message}");
+            try { Directory.Delete(dest, recursive: true); } catch { }
+            Log("BACKUP_FAIL", $"Backup falhou — atualização abortada sem alterar o app: {ex.Message}");
+            throw new IOException($"Não foi possível criar o backup da versão atual: {ex.Message}", ex);
+        }
+
+        _backupDestaExecucao = dest;
+        Log("BACKUP_OK", $"{dest} (versão {_opts.OldVersion})");
+
+        foreach (var old in BackupsParaRemover(Directory.EnumerateDirectories(_backupDir), keep: 3, protegido: dest))
+        {
+            try { Directory.Delete(old, recursive: true); Log("BACKUP_PRUNE", old); } catch { }
         }
     }
 
-    private static void PruneOldBackups(string dir, int keep)
+    internal const string ArquivoInfoBackup = "_waven_backup.txt";
+    private static readonly System.Text.RegularExpressions.Regex PadraoBackup =
+        new(@"^backup_(\d{8}_\d{6})(?:_(\d+))?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Data/hora + sequência de um backup criado pelo updater; null para qualquer outra
+    /// pasta (backup_App_*, pre-*, manuais), que nunca é removida nem escolhida automaticamente.</summary>
+    internal static (DateTime Quando, int Seq)? LerCarimboBackup(string pasta)
     {
-        try
-        {
-            foreach (var old in Directory.EnumerateDirectories(dir, "backup_*")
-                         .OrderByDescending(x => x).Skip(keep))
-                Directory.Delete(old, recursive: true);
-        }
-        catch { }
+        var m = PadraoBackup.Match(Path.GetFileName(pasta.TrimEnd('\\', '/')));
+        if (!m.Success) return null;
+        if (!DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMdd_HHmmss",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var quando)) return null;
+        return (quando, m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0);
+    }
+
+    internal static string NovoCaminhoBackup(string backupDir, DateTime agora)
+    {
+        var baseNome = Path.Combine(backupDir, $"backup_{agora:yyyyMMdd_HHmmss}");
+        var dest = baseNome;
+        for (int i = 1; Directory.Exists(dest); i++) dest = $"{baseNome}_{i}";
+        return dest;
+    }
+
+    /// <summary>Backups do updater a remover: ordena pela data do nome (não pela ordem
+    /// alfabética), mantém os <paramref name="keep"/> mais novos e nunca remove o protegido.</summary>
+    internal static List<string> BackupsParaRemover(IEnumerable<string> pastas, int keep, string? protegido)
+    {
+        return pastas
+            .Select(p => (Pasta: p, Carimbo: LerCarimboBackup(p)))
+            .Where(x => x.Carimbo != null)
+            .OrderByDescending(x => x.Carimbo!.Value.Quando).ThenByDescending(x => x.Carimbo!.Value.Seq)
+            .Skip(keep)
+            .Select(x => x.Pasta)
+            .Where(p => protegido == null ||
+                        !string.Equals(Path.GetFullPath(p).TrimEnd('\\'), Path.GetFullPath(protegido).TrimEnd('\\'),
+                                       StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    /// <summary>Backup a restaurar: somente o criado nesta execução e somente se estiver
+    /// completo — o arquivo de identificação é gravado por último, depois de todas as cópias.</summary>
+    internal static string? EscolherBackupRollback(string? backupDestaExecucao)
+    {
+        if (string.IsNullOrWhiteSpace(backupDestaExecucao) || !Directory.Exists(backupDestaExecucao)) return null;
+        if (!File.Exists(Path.Combine(backupDestaExecucao, ArquivoInfoBackup))) return null;
+        return backupDestaExecucao;
     }
 
     // Files that must NEVER be written into the app directory — they belong in APPDATA/LOCALAPPDATA
@@ -502,13 +555,14 @@ public partial class UpdateWindow : Window
     {
         try
         {
-            var latest = Directory.EnumerateDirectories(_backupDir, "backup_*")
-                .OrderByDescending(x => x)
-                .FirstOrDefault();
+            var latest = EscolherBackupRollback(_backupDestaExecucao);
 
             if (latest == null)
             {
-                Log("ROLLBACK_SKIP", "Nenhum backup disponível");
+                // Sem backup desta execução a pasta do app não foi alterada (o backup é feito antes da extração).
+                Log("ROLLBACK_SKIP", _backupDestaExecucao == null
+                    ? "Nenhum backup criado nesta execução — o app não foi alterado"
+                    : $"Backup desta execução incompleto: {_backupDestaExecucao}");
                 return;
             }
 
@@ -520,13 +574,14 @@ public partial class UpdateWindow : Window
                 foreach (var file in Directory.EnumerateFiles(latest, "*", SearchOption.AllDirectories))
                 {
                     var rel  = Path.GetRelativePath(latest, file);
+                    if (rel.Equals(ArquivoInfoBackup, StringComparison.OrdinalIgnoreCase)) continue;
                     var dest = Path.Combine(_opts.AppDir, rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                     File.Copy(file, dest, overwrite: true);
                 }
             });
 
-            Log("ROLLBACK_OK", "Versão anterior restaurada com sucesso");
+            Log("ROLLBACK_OK", $"Versão {_opts.OldVersion} restaurada de {latest}");
         }
         catch (Exception ex)
         {

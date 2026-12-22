@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WavenVoIP.PerfTests", "Wave
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WavenVoIP.V265Tests", "WavenVoIP.V265Tests\WavenVoIP.V265Tests.csproj", "{8B3EE4F3-E1DC-454D-A64E-0123155FBF79}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WavenUpdater.Tests", "WavenUpdater.Tests\WavenUpdater.Tests.csproj", "{7169F21B-F388-46AA-B1EB-A91845D90C7D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -111,6 +113,18 @@ Global
 		{8B3EE4F3-E1DC-454D-A64E-0123155FBF79}.Release|x64.Build.0 = Release|Any CPU
 		{8B3EE4F3-E1DC-454D-A64E-0123155FBF79}.Release|x86.ActiveCfg = Release|Any CPU
 		{8B3EE4F3-E1DC-454D-A64E-0123155FBF79}.Release|x86.Build.0 = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|x64.Build.0 = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Debug|x86.Build.0 = Debug|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|x64.ActiveCfg = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|x64.Build.0 = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|x86.ActiveCfg = Release|Any CPU
+		{7169F21B-F388-46AA-B1EB-A91845D90C7D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

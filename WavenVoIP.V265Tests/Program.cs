@@ -144,6 +144,24 @@ sw.Restart();
 Check("rede não pronta (porta fechada)", !await App.RedeProntaAsync("127.0.0.1", portaTcp));
 Check("rede não pronta respeita timeout (<2 s)", sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + "ms");
 
+// ── v2.6.6: autostart nunca passa para uma cópia mais antiga ─────────────────
+{
+    var dirAs = Path.Combine(tmp, "autostart"); Directory.CreateDirectory(dirAs);
+    string Extrair(string zip, string nome) { var d = Path.Combine(dirAs, nome); System.IO.Compression.ZipFile.ExtractToDirectory(zip, d); return Path.Combine(d, "WavenVoIP.exe"); }
+    var repo = @"C:\Users\rodri\Downloads\WavenVoIP_v79";
+    var exe264 = Extrair(Path.Combine(repo, @"release-v2.6.5\rollback-v2.6.4\WavenVoIP.zip"), "v264");
+    var exe265 = Extrair(Path.Combine(repo, @"release-v2.6.5\WavenVoIP.zip"), "v265");
+    var exe265b = Extrair(Path.Combine(repo, @"release-v2.6.5\WavenVoIP.zip"), "v265b");
+    var exeAtual = Path.Combine(AppContext.BaseDirectory, "WavenVoIP.exe"); // build atual (2.6.6)
+    Check("autostart: registrado inexistente → reaponta", App.DeveReapontarAutoStart(Path.Combine(dirAs, "nao", "WavenVoIP.exe"), exe264, out _));
+    Check("autostart: vazio → reaponta", App.DeveReapontarAutoStart(null, exe264, out _));
+    Check("autostart: cópia 2.6.4 NÃO toma o lugar da 2.6.5", !App.DeveReapontarAutoStart(exe265, exe264, out var m1), m1);
+    Check("autostart: mesma versão em outra pasta mantém a registrada", !App.DeveReapontarAutoStart(exe265, exe265b, out var m2), m2);
+    Check("autostart: versão mais nova assume (2.6.4 → 2.6.5)", App.DeveReapontarAutoStart(exe264, exe265, out var m3), m3);
+    if (File.Exists(exeAtual))
+        Check("autostart: build atual (2.6.6) assume no lugar da 2.6.5", App.DeveReapontarAutoStart(exe265, exeAtual, out var m4), m4);
+}
+
 listener.Stop();
 try { Directory.Delete(tmp, true); } catch { }
 Console.WriteLine($"V265Tests: {ok} OK, {falhas} falha(s)");
