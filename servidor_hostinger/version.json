@@ -1,7 +1,7 @@
 {
-    "versao": "2.6.4",
-    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.4/WavenVoIP.zip",
-    "sha256": "f317746e30c5f230ba4ebe7ce91124484945d1af986f526d5eccaa439958f239",
-    "data": "2026-12-16",
-    "notas": "WavenVoIP v2.6.4 - Favoritos do ramal 100 viram globais; adicionar, remover e reorganizar vale para todos os ramais em segundos, sem reiniciar. Favoritos pessoais continuam e nao alteram os globais. Somente o ramal 100 autenticado (token da Waven API + chave de administrador) altera globais e os favoritos do 100. Demais funcoes iguais a 2.6.3."
+    "versao": "2.6.5",
+    "zip": "https://github.com/rodrigoduartedealmeida84-ui/WavenVoIP/releases/download/v2.6.5/WavenVoIP.zip",
+    "sha256": "0a623bb374fd8b44341252ffd07cc9ec050408d99ac9325ba791ecbf6036486b",
+    "data": "2026-12-22",
+    "notas": "WavenVoIP v2.6.5 - Desempenho: fim dos travamentos periodicos da tela (sync do Google ~10x mais rapido e sem bloquear), nomes de contatos instantaneos, ramal registra assim que a rede responde no inicio automatico. WhatsApp: mensagem de texto editavel com o nome do operador; fora da janela de 24 h oferece o template aprovado, sem envio automatico."
 }
