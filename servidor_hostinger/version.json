@@ -1,0 +1,9 @@
+{
+    "versao":  "2.6.9",
+    "zip":  "https://api.almeidagas.com/atualizacoes/WavenVoIP-2.6.9.zip",
+    "sha256":  "02bbdc0ce8e96b2822ebd28320bca25a5772504c0d5bb9dd6bdc5ddc4b78a3c0",
+    "data":  "2026-12-27",
+    "obrigatoria":  true,
+    "notas":  "WavenVoIP v2.6.9 - Seguranca: nenhuma senha de servidor nos computadores, chave propria por estacao e atualizacoes assinadas pelo servidor da empresa. Agenda, historico, ramal e configuracoes preservados.",
+    "assinatura":  "MEQCIFqKETYPItpF2Yr+mLbqqax0n7fTMFDkMxoQVN87wo1VAiA1+xSTBeTby9d+1TpoKwCLTqhHQcWJupfPioKbMfcyTg=="
+}
