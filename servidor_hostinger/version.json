@@ -1,9 +1,9 @@
 {
-    "versao":  "2.6.10",
-    "zip":  "https://api.almeidagas.com/atualizacoes/WavenVoIP-2.6.10.zip",
-    "sha256":  "acb5fbc715355ac8281052d857f03931dd762f077843a7bbd7c15e5483a8e058",
+    "versao":  "2.6.11",
+    "zip":  "https://api.almeidagas.com/atualizacoes/WavenVoIP-2.6.11.zip",
+    "sha256":  "d0069ff9bcbe3e02a6d750eb90365101f3e4cbe215c5f8a17ab24b87dadd8d1d",
     "data":  "2026-12-27",
     "obrigatoria":  true,
-    "notas":  "WavenVoIP v2.6.10 - Ligacao atendida por outro ramal nunca aparece como perdida; situacao ao vivo no Historico; acentos corrigidos.",
-    "assinatura":  "MEYCIQDnKzng6oMMIxfHx1zMeBGeKw2WbFwuTjzMhh85ZqqmkwIhAKny35sYGU9NqziTxWHV9QtoxcGaUnh8iIUNh88mFJhM"
+    "notas":  "WavenVoIP v2.6.11 - Historico completo de 90 dias; URA e gravacao nao contam como atendimento; mostra quem atendeu em todos os ramais.",
+    "assinatura":  "MEYCIQDmk86pDvToilgBm+zHlJ+Wd+1xBI6vD+irkAmGElW0bwIhAMnd2V4N7fRxdd0FCNAAcCgEFtch6EGKi/zh+QMQgh1w"
 }
